@@ -8,3 +8,10 @@ assets/custom-character.png
 
 # EXE 启动器构建输出
 dist/
+
+# CodeGraph 本地索引缓存
+.codegraph/
+
+# Claude Code 本地工作目录（临时 worktree / 清理备份）
+.claude/worktrees/
+.claude/backup/
