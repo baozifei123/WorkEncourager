@@ -52,6 +52,13 @@ test('the launcher embeds every runtime asset and both resource lists stay in sy
       'runtime asset is not embedded in the EXE: ' + name);
   }
 
+  for (const skin of ['warm-assistant', 'armored-whale']) {
+    for (const pose of ['character', 'blink', 'tired', 'wave', 'celebrate', 'working', 'sprint', 'fight']) {
+      const source = 'assets/skins/' + skin + '/' + pose + '.png';
+      assert.ok(sources.some(item => item.source === source), 'skin frame is not embedded: ' + source);
+    }
+  }
+
   assert.ok(fs.existsSync(path.join(root, 'tools', 'app.ico')), 'launcher icon is missing');
 });
 

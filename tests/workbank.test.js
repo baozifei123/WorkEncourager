@@ -84,6 +84,73 @@ test('monthly totals use each day’s own rate and cap, never fabricated days', 
   assert.equal(core.bankMonth({}, '2026-11').amount, 0);
 });
 
+test('history ranges use Monday weeks and calendar months across boundaries and leap years', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(core.bankWeekRange('2026-11-04'))),
+    { type: 'week', start: '2026-11-02', end: '2026-11-09' });
+  assert.deepEqual(JSON.parse(JSON.stringify(core.bankWeekRange('2023-01-01'))),
+    { type: 'week', start: '2022-12-26', end: '2023-01-02' });
+  assert.deepEqual(JSON.parse(JSON.stringify(core.bankWeekRange('2024-02-29'))),
+    { type: 'week', start: '2024-02-26', end: '2024-03-04' });
+  assert.deepEqual(JSON.parse(JSON.stringify(core.bankMonthRange('2024-02'))),
+    { type: 'month', start: '2024-02-01', end: '2024-03-01' });
+  assert.deepEqual(JSON.parse(JSON.stringify(core.bankMonthRange('2025-02'))),
+    { type: 'month', start: '2025-02-01', end: '2025-03-01' });
+  assert.deepEqual(JSON.parse(JSON.stringify(core.bankMonthRange('2024-12'))),
+    { type: 'month', start: '2024-12-01', end: '2025-01-01' });
+  assert.equal(core.bankWeekRange('2024-02-30'), null);
+  assert.equal(core.bankMonthRange('2024-13'), null);
+});
+
+test('period totals, previous-period comparisons and weekday averages use saved daily entries', () => {
+  const days = {
+    '2026-10-26': day(1, 10, 8),
+    '2026-11-02': day(0, 50, 8),
+    '2026-11-03': day(2, 50, 1),
+    '2026-11-04': day(3, 40, 8),
+    '2026-11-06': { ...day(0, 0, 0), manualOnly: true, manualEntries: [{ minutes: 30, kind: '会议' }] },
+    '2026-11-09': day(10, 999, 8)
+  };
+  const range = core.bankWeekRange('2026-11-04');
+  const totals = core.bankPeriodTotals(days, range);
+  close(totals.amount, 170);
+  close(totals.activeSeconds, 5 * 3600);
+  close(totals.overtimeSeconds, 3600);
+  assert.equal(totals.days, 3);
+  const comparison = core.bankPeriodComparison(days, range);
+  assert.deepEqual(JSON.parse(JSON.stringify(comparison.previousRange)),
+    { type: 'week', start: '2026-10-26', end: '2026-11-02' });
+  close(comparison.previous.amount, 10);
+  close(comparison.previous.activeSeconds, 3600);
+  assert.equal(comparison.previous.days, 1);
+  const weekdays = JSON.parse(JSON.stringify(core.bankWeekdayAverages(days, range)));
+  assert.deepEqual(weekdays.map(item => item.weekday), [1, 2, 3, 4, 5, 6, 0]);
+  assert.deepEqual(weekdays.map(item => item.days), [1, 1, 1, 0, 0, 0, 0]);
+  assert.deepEqual(weekdays.map(item => item.averageActiveSeconds), [0, 7200, 10800, 0, 0, 0, 0]);
+  const empty = core.bankPeriodComparison({}, core.bankMonthRange('2026-11'));
+  assert.equal(empty.current.days, 0);
+  assert.equal(empty.current.amount, 0);
+  assert.equal(empty.previous.days, 0);
+  assert.equal(core.bankPeriodTotals(days, { start: '2026-11-09', end: '2026-11-02' }).days, 0);
+});
+
+test('missing dates differ from saved zero-work days without inventing intraday activity', () => {
+  const days = {
+    '2026-11-02': day(0, 50, 8),
+    '2026-11-04': day(4, 50, 8)
+  };
+  const original = JSON.stringify(days);
+  const range = core.bankWeekRange('2026-11-05');
+  const totals = core.bankPeriodTotals(days, range);
+  const weekdays = JSON.parse(JSON.stringify(core.bankWeekdayAverages(days, range)));
+  assert.equal(totals.days, 2, 'the saved zero-work Monday counts, while the missing Tuesday does not');
+  assert.deepEqual(weekdays[0], { weekday: 1, activeSeconds: 0, days: 1, averageActiveSeconds: 0 });
+  assert.deepEqual(weekdays[1], { weekday: 2, activeSeconds: 0, days: 0, averageActiveSeconds: 0 });
+  assert.deepEqual(weekdays[2], { weekday: 3, activeSeconds: 4 * 3600, days: 1, averageActiveSeconds: 4 * 3600 });
+  assert.deepEqual(Object.keys(weekdays[2]).sort(), ['activeSeconds', 'averageActiveSeconds', 'days', 'weekday']);
+  assert.deepEqual(Object.keys(totals).sort(), ['activeSeconds', 'amount', 'days', 'overtimeSeconds']);
+  assert.equal(JSON.stringify(days), original, 'analytics do not modify daily ledger entries');
+});
+
 test('idle periods and resumed input do not add inactive time', () => {
   const ranges = core.bankActiveRanges(120000, 125000, 0, 123000, 120000);
   assert.equal(JSON.stringify(ranges), JSON.stringify([{ start: 123000, end: 125000 }]));

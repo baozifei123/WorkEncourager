@@ -308,11 +308,52 @@
   .history th:first-child, .history td:first-child { text-align: left; }
   .history-controls { margin: 15px 0 8px; }
   .history-controls .btn { padding: 5px 10px; }
+  .history-controls select { margin: 0 6px; padding: 5px 8px; color: #dceaf7; background: #0b1a2d; border: 1px solid #35547a; border-radius: 7px; font-size: 12px; }
   .history-export { margin-top: 12px; text-align: right; }
   .history-export .btn { margin-left: 6px; padding: 7px 10px; }
   .history-month { display: inline-block; min-width: 110px; text-align: center; font-size: 14px; }
+  .history-summary { display: table; table-layout: fixed; width: 100%; margin: 12px 0 4px; border-spacing: 4px 0; }
+  .history-stat { display: table-cell; padding: 8px 7px; vertical-align: top; background: #16283f; border-radius: 8px; }
+  .history-stat-label { display: block; color: #91aecb; font-size: 10px; }
+  .history-stat-value { display: block; margin-top: 5px; color: #e7f1ff; font: 13px Consolas, monospace; white-space: nowrap; }
+  .history-period-status { min-height: 16px; margin: 4px 0; color: #9fbcd8; font-size: 11px; }
+  .history-comparison { margin: 5px 0 12px; padding: 8px 10px; color: #c4d9ee; background: rgba(35,62,91,.5); border-left: 2px solid #4a94d0; border-radius: 4px; font-size: 11px; line-height: 1.6; }
+  .history-section-title { margin: 16px 0 7px; color: #c4d9ee; font-size: 14px; }
+  .history-section-title span { float: right; color: #8ba3bb; font-size: 10px; font-weight: normal; }
+  .calendar-legend { margin: 5px 0; color: #9fbcd8; font-size: 10px; }
+  .calendar-legend span { display: inline-block; margin-right: 11px; }
+  .calendar-legend span:before { display: inline-block; width: 9px; height: 9px; margin-right: 4px; border-radius: 2px; content: ""; vertical-align: -1px; }
+  .calendar-legend .legend-no-record:before { background: rgba(255,255,255,.06); }
+  .calendar-legend .legend-zero:before { background: rgba(127,196,255,.16); }
+  .calendar-legend .legend-range:before { background: #4a94d0; }
+  .activity-calendar { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 3px; }
+  .activity-calendar th { padding: 3px 1px; color: #91aecb; font-size: 10px; font-weight: normal; text-align: center; }
+  .activity-calendar td { width: 14.28%; padding: 0; vertical-align: top; }
+  .calendar-day { display: block; min-height: 37px; padding: 4px 3px; overflow: hidden; color: #e7f1ff; background: rgba(74,148,208,.2); border: 0; border-radius: 6px; font-family: Consolas, monospace; text-align: left; }
+  .calendar-day:focus { outline: 2px solid #d9efff; }
+  .calendar-date, .calendar-value { display: block; white-space: nowrap; }
+  .calendar-date { font-size: 11px; }
+  .calendar-value { margin-top: 4px; color: #dceaf7; font-size: 9px; }
+  .calendar-day.no-record { color: #8293a8; background: rgba(255,255,255,.035); }
+  .calendar-day.zero-record { color: #a8bfd4; background: rgba(127,196,255,.12); }
+  .calendar-day.activity-1 { background: rgba(74,148,208,.23); }
+  .calendar-day.activity-2 { background: rgba(74,148,208,.4); }
+  .calendar-day.activity-3 { background: rgba(74,148,208,.58); }
+  .calendar-day.activity-4 { background: rgba(74,148,208,.78); }
+  .calendar-empty { background: transparent; }
+  .weekday-average-chart { margin: 7px 0 14px; }
+  .weekday-row { display: table; width: 100%; margin: 5px 0; table-layout: fixed; }
+  .weekday-name, .weekday-track-wrap, .weekday-value, .weekday-count { display: table-cell; vertical-align: middle; }
+  .weekday-name { width: 38px; color: #b9d2e8; font-size: 11px; }
+  .weekday-track-wrap { padding: 0 8px; }
+  .weekday-track { display: block; height: 9px; background: rgba(127,196,255,.1); border-radius: 5px; }
+  .weekday-fill { height: 9px; background: #4a94d0; border-radius: 5px; }
+  .weekday-value { width: 68px; color: #dceaf7; font: 10px Consolas, monospace; text-align: right; white-space: nowrap; }
+  .weekday-count { width: 38px; color: #8ba3bb; font-size: 9px; text-align: right; }
+  .history-no-data { margin: 10px 0; color: #9fbcd8; font-size: 12px; }
   .month-chart { position: relative; height: 112px; padding: 7px 2px 18px; border-bottom: 1px solid #35547a; white-space: nowrap; }
   .month-bar { display: inline-block; position: relative; width: 3.2%; height: 100%; padding: 0; border: 0; vertical-align: bottom; overflow: visible; background: transparent; }
+  .month-chart.history-week .month-bar { width: 14%; }
   .month-bar:focus { outline: 1px solid #e7f1ff; }
   .month-bar-fill { position: absolute; bottom: 0; left: 15%; width: 70%; max-width: 24px; background: #4a94d0; border-radius: 4px 4px 0 0; }
   .month-bar-day { position: absolute; top: 100%; left: 0; width: 100%; color: #9fbcd8; font: 10px Consolas, monospace; }
@@ -429,6 +470,23 @@
   body.theme-cream .history th { color: #7d7666; background: #f1e9d8; }
   body.theme-cream .history td { color: #3b3a33; border-bottom-color: #e6dcc5; }
   body.theme-cream .history-mode { color: #777063; }
+  body.theme-cream .history-stat { background: #f1e9d8; }
+  body.theme-cream .history-stat-label, body.theme-cream .activity-calendar th { color: #7d7666; }
+  body.theme-cream .history-stat-value, body.theme-cream .weekday-value, body.theme-cream .calendar-day { color: #3b3a33; }
+  body.theme-cream .history-comparison { color: #5f5a4e; background: #f8f1df; border-left-color: #2c6fa8; }
+  body.theme-cream .history-section-title { color: #4d5f6e; }
+  body.theme-cream .history-section-title span, body.theme-cream .calendar-legend, body.theme-cream .weekday-count,
+  body.theme-cream .history-period-status, body.theme-cream .history-no-data { color: #7c7464; }
+  body.theme-cream .calendar-day.no-record { color: #8f887a; background: rgba(100,90,70,.06); }
+  body.theme-cream .calendar-day.zero-record { color: #665f53; background: rgba(44,111,168,.12); }
+  body.theme-cream .calendar-day.activity-1 { background: rgba(44,111,168,.2); }
+  body.theme-cream .calendar-day.activity-2 { background: rgba(44,111,168,.36); }
+  body.theme-cream .calendar-day.activity-3 { background: rgba(44,111,168,.54); }
+  body.theme-cream .calendar-day.activity-4 { background: rgba(44,111,168,.72); }
+  body.theme-cream .weekday-name { color: #5f5a4e; }
+  body.theme-cream .weekday-track { background: rgba(44,111,168,.1); }
+  body.theme-cream .weekday-fill { background: #2c6fa8; }
+  body.theme-cream .history-controls select { color: #3b3a33; background: #fffdf8; border-color: #d3c5a8; }
   body.theme-cream .month-chart { border-bottom-color: #d8ccb2; }
   body.theme-cream .month-bar-fill { background: #2c6fa8; }
   body.theme-cream .month-bar-day, body.theme-cream .manual-help { color: #665f53; }
@@ -479,6 +537,23 @@
   body.theme-glass .btn-quiet { border-color: #789da2; color: #e5faf8; }
   body.theme-glass .modal-box, body.theme-glass .settings-actions { background: #203b46; border-color: #668e94; }
   body.theme-glass .field input, body.theme-glass .field select, body.theme-glass .field textarea { background: #152e37; border-color: #73999d; }
+  body.theme-glass .history-stat { background: #284953; }
+  body.theme-glass .history-stat-label, body.theme-glass .activity-calendar th { color: #a9c9cd; }
+  body.theme-glass .history-stat-value, body.theme-glass .weekday-value, body.theme-glass .calendar-day { color: #eaf9ff; }
+  body.theme-glass .history-comparison { color: #d6f2f1; background: #254852; border-left-color: #82c7cf; }
+  body.theme-glass .history-section-title { color: #d6f2f1; }
+  body.theme-glass .history-section-title span, body.theme-glass .calendar-legend, body.theme-glass .weekday-count,
+  body.theme-glass .history-period-status, body.theme-glass .history-no-data { color: #a9c9cd; }
+  body.theme-glass .calendar-day.no-record { color: #9bbdc1; background: rgba(255,255,255,.04); }
+  body.theme-glass .calendar-day.zero-record { color: #b7d5d5; background: rgba(130,199,207,.12); }
+  body.theme-glass .calendar-day.activity-1 { background: rgba(130,199,207,.2); }
+  body.theme-glass .calendar-day.activity-2 { background: rgba(130,199,207,.36); }
+  body.theme-glass .calendar-day.activity-3 { background: rgba(130,199,207,.54); }
+  body.theme-glass .calendar-day.activity-4 { background: rgba(130,199,207,.72); }
+  body.theme-glass .weekday-name { color: #d6f2f1; }
+  body.theme-glass .weekday-track { background: rgba(130,199,207,.1); }
+  body.theme-glass .weekday-fill { background: #82c7cf; }
+  body.theme-glass .history-controls select { color: #eaf9ff; background: #152e37; border-color: #73999d; }
   body.theme-glass .month-bar-fill { background: #82c7cf; }
   body.theme-glass .history th { background: #284953; }
   body.theme-glass .toast { background: #284d57; border-left-color: #b9eded; }
@@ -606,6 +681,7 @@
       </div>
       <div class="field goal-field"><label for="inEndTime">计划下班时间</label><input id="inEndTime" type="text" value="18:00"><span class="hint">例如 18:00；只影响状态和倒计时</span></div>
       <div class="field goal-field"><label for="inGoals">自定义目标（可选）</label><textarea id="inGoals" rows="4" placeholder="一杯冰美式=19&#10;一份正经午饭=45&#10;一天房租=266.67"></textarea><span class="hint">每行「名称=金额」（名称≤12字），至少 3 项生效；留空用内置。</span><span class="hint" id="goalValidation" aria-live="polite"></span></div>
+      <div class="field"><label for="inPetSkin">桌宠外观</label><select id="inPetSkin"><option value="default">默认小鲸（动画）</option><option value="warm-assistant">暖色伪装（动画）</option><option value="armored-whale">紫翼伪装（动画）</option><option id="customSkinOption" value="custom">自定义图片（静态）</option></select><span class="hint">沿用 assets/custom-character.png；用户文件不会被覆盖。</span></div>
       <div class="field goal-field"><label for="inMiniMode">桌宠简要信息卡</label><select id="inMiniMode"><option value="always">收起卡片时常显</option><option value="hover">仅悬停桌宠时显示</option><option value="off">关闭</option></select><span class="hint">小卡上可一键切换常显/悬停；关闭时从小鲸右键菜单恢复。</span></div>
       <div class="field"><label for="inLockMode">Windows 锁屏时</label><select id="inLockMode"><option value="off">不自动暂停</option><option value="manual">暂停，解锁后手动继续</option><option value="auto">暂停，解锁后自动继续</option></select><span class="hint">需要小鲸的系统会话监测保持连接；监测不可用时停止记录。</span></div>
       <div class="field"><label for="inMaskTimeout">显示金额后自动打码</label><select id="inMaskTimeout"><option value="0">关闭</option><option value="30">30 秒</option><option value="60">60 秒</option></select></div>
@@ -649,9 +725,22 @@
     <div class="modal-kicker">LOCAL RECORDS / 本机记录</div>
     <h2>每天都算数</h2>
     <div class="modal-intro">柱条只显示键鼠活跃工时；补记单独列示，不计入赚到金额和加班。</div>
-    <div class="history-controls"><button class="btn btn-quiet" id="btnPrevMonth" type="button">上月</button><span class="history-month" id="historyMonth"></span><button class="btn btn-quiet" id="btnNextMonth" type="button">下月</button></div>
+    <div class="history-controls" role="group" aria-label="历史周期选择"><button class="btn btn-quiet" id="btnPrevMonth" type="button" aria-label="上一个周期">上月</button><label for="historyPeriod">周期</label><select id="historyPeriod" aria-label="分析周期"><option value="month">月</option><option value="week">周</option></select><span class="history-month" id="historyMonth" aria-live="polite"></span><button class="btn btn-quiet" id="btnNextMonth" type="button" aria-label="下一个周期">下月</button></div>
+    <div class="history-summary" role="group" aria-label="所选周期汇总">
+      <div class="history-stat"><span class="history-stat-label">活跃工时</span><strong id="historyPeriodActive" class="history-stat-value">00:00:00</strong></div>
+      <div class="history-stat"><span class="history-stat-label">加班</span><strong id="historyPeriodOvertime" class="history-stat-value">00:00:00</strong></div>
+      <div class="history-stat"><span class="history-stat-label">赚到</span><strong id="historyPeriodAmount" class="history-stat-value">¥ ****</strong></div>
+      <div class="history-stat"><span class="history-stat-label">记录天数</span><strong id="historyPeriodDays" class="history-stat-value">0 天</strong></div>
+    </div>
+    <div class="history-period-status" id="historyPeriodStatus" role="status" aria-live="polite"></div>
+    <div class="history-comparison" id="historyPeriodComparison" aria-live="polite">暂无可比记录</div>
     <div class="manual-help" id="historyScale">每日活跃工时（小时） · 悬停或聚焦柱条可查看详情</div>
     <div class="month-chart" id="monthChart" role="group" aria-label="每日活跃工时"></div>
+    <h3 class="history-section-title">日历活跃记录 <span>每格仅代表该日保存的活跃时长</span></h3>
+    <div class="calendar-legend" aria-label="日历颜色说明"><span class="legend-no-record">无记录</span><span class="legend-zero">已记录 · 0 小时</span><span class="legend-range">有活跃 · 颜色越深时长越多</span></div>
+    <table class="activity-calendar" id="activityCalendar" aria-label="日历式每日活跃工时"></table>
+    <h3 class="history-section-title">星期平均活跃工时 <span>只平均有保存记录的日期</span></h3>
+    <div class="weekday-average-chart" id="weekdayAverageChart" role="group" aria-label="星期平均活跃工时"></div>
     <div class="history-wrap"><table class="history"><thead><tr><th>日期</th><th>活跃工时</th><th>补记</th><th>加班</th><th>赚到</th></tr></thead><tbody id="historyBody"></tbody></table></div>
     <div class="history-export"><button class="btn btn-quiet" id="btnBackup" type="button">备份完整 JSON</button><button class="btn btn-quiet" id="btnExportCsv" type="button">导出本机 CSV</button></div>
     <div class="modal-actions"><button class="btn btn-primary" id="btnCloseHistory" type="button">关闭</button></div>
@@ -692,6 +781,84 @@ function bankMonth(days, month) {
       result.overtimeSeconds += bankOvertime(days[key]);
       if (days[key].activeSeconds > 0 || (!days[key].manualOnly && (!days[key].manualEntries || !days[key].manualEntries.length))) result.days++;
     }
+  }
+  return result;
+}
+function bankHistoryDate(dateKey) {
+  if (!bankValidDate(dateKey)) return null;
+  var parts = dateKey.split("-");
+  return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+}
+function bankHistoryDateKey(date) {
+  var month = date.getMonth() + 1, day = date.getDate();
+  return date.getFullYear() + "-" + (month < 10 ? "0" : "") + month + "-" + (day < 10 ? "0" : "") + day;
+}
+function bankWeekRange(dateKey) {
+  var date = bankHistoryDate(dateKey);
+  if (!date) return null;
+  date.setDate(date.getDate() - (date.getDay() + 6) % 7);
+  var end = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 7);
+  return { type: "week", start: bankHistoryDateKey(date), end: bankHistoryDateKey(end) };
+}
+function bankMonthRange(monthKey) {
+  if (!bankValidMonth(monthKey)) return null;
+  var year = Number(monthKey.substring(0, 4)), month = Number(monthKey.substring(5, 7));
+  var end = new Date(year, month, 1);
+  return { type: "month", start: monthKey + "-01", end: bankHistoryDateKey(end) };
+}
+function bankPreviousRange(range) {
+  if (!range || !range.start) return null;
+  if (range.type === "week") {
+    var date = bankHistoryDate(range.start);
+    if (!date) return null;
+    date.setDate(date.getDate() - 7);
+    return bankWeekRange(bankHistoryDateKey(date));
+  }
+  if (range.type === "month") {
+    var parts = range.start.split("-"), year = Number(parts[0]), month = Number(parts[1]);
+    var previous = new Date(year, month - 2, 1);
+    return bankMonthRange(bankHistoryDateKey(previous).substring(0, 7));
+  }
+  return null;
+}
+function bankRecordedWorkDay(day) {
+  return !!day && (day.activeSeconds > 0 || (!day.manualOnly && (!day.manualEntries || !day.manualEntries.length)));
+}
+function bankPeriodTotals(days, range) {
+  var result = { amount: 0, activeSeconds: 0, overtimeSeconds: 0, days: 0 };
+  if (!days || !range || !range.start || !range.end || range.start >= range.end) return result;
+  for (var key in days) {
+    if (!Object.prototype.hasOwnProperty.call(days, key) || key < range.start || key >= range.end || !bankValidDate(key)) continue;
+    var day = days[key];
+    result.amount += bankDayAmount(day);
+    result.activeSeconds += day.activeSeconds;
+    result.overtimeSeconds += bankOvertime(day);
+    if (bankRecordedWorkDay(day)) result.days++;
+  }
+  return result;
+}
+function bankPeriodComparison(days, range) {
+  var previousRange = bankPreviousRange(range);
+  return {
+    current: bankPeriodTotals(days, range),
+    previous: previousRange ? bankPeriodTotals(days, previousRange) : null,
+    previousRange: previousRange
+  };
+}
+function bankWeekdayAverages(days, range) {
+  var result = [];
+  for (var i = 0; i < 7; i++) result.push({ weekday: (i + 1) % 7, activeSeconds: 0, days: 0, averageActiveSeconds: 0 });
+  if (!days || !range || !range.start || !range.end || range.start >= range.end) return result;
+  for (var key in days) {
+    if (!Object.prototype.hasOwnProperty.call(days, key) || key < range.start || key >= range.end || !bankValidDate(key)) continue;
+    var day = days[key];
+    if (!bankRecordedWorkDay(day)) continue;
+    var date = bankHistoryDate(key), weekday = (date.getDay() + 6) % 7;
+    result[weekday].activeSeconds += day.activeSeconds;
+    result[weekday].days++;
+  }
+  for (var j = 0; j < result.length; j++) {
+    result[j].averageActiveSeconds = result[j].days ? result[j].activeSeconds / result[j].days : 0;
   }
   return result;
 }
@@ -808,11 +975,34 @@ function bankValidPlanFields(s) {
   }
   return true;
 }
+var PET_SKINS = {
+  "default": { label: "默认小鲸", folder: "", static: false },
+  "warm-assistant": { label: "暖色伪装", folder: "skins\\warm-assistant", static: false },
+  "armored-whale": { label: "紫翼伪装", folder: "skins\\armored-whale", static: false },
+  "custom": { label: "自定义图片", folder: "", static: true }
+};
+function bankValidPetSkin(value) {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(PET_SKINS, value);
+}
+function bankPetSkin(settings, customAvailable) {
+  if (!settings || typeof settings.petSkin === "undefined") return customAvailable ? "custom" : "default";
+  if (!bankValidPetSkin(settings.petSkin) || (settings.petSkin === "custom" && !customAvailable)) return "default";
+  return settings.petSkin;
+}
+function bankHasCustomPetImage() {
+  try { return new ActiveXObject("Scripting.FileSystemObject").FileExists(appPath("assets\\custom-character.png")); }
+  catch (e) { return false; }
+}
+function activePetSkin() {
+  if (cachedPetSkin === null) cachedPetSkin = bankPetSkin(bank.settings, bankHasCustomPetImage());
+  return cachedPetSkin;
+}
 function bankValidSettings(s) {
   return !!s && typeof s.salary === "number" && isFinite(s.salary) && s.salary > 0 && s.salary <= 1000000000 &&
     typeof s.monthHours === "number" && isFinite(s.monthHours) && s.monthHours > 0 && s.monthHours <= 744 &&
     typeof s.dayHours === "number" && isFinite(s.dayHours) && s.dayHours > 0 && s.dayHours <= 24 &&
     typeof s.endTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s.endTime) && bankValidPlanFields(s) &&
+    (typeof s.petSkin === "undefined" || bankValidPetSkin(s.petSkin)) &&
     (typeof s.autoLaunch === "undefined" || typeof s.autoLaunch === "boolean") &&
     (typeof s.lockMode === "undefined" || s.lockMode === "off" || s.lockMode === "manual" || s.lockMode === "auto") &&
     (typeof s.maskTimeoutSeconds === "undefined" || s.maskTimeoutSeconds === 0 || s.maskTimeoutSeconds === 30 || s.maskTimeoutSeconds === 60) &&
@@ -854,6 +1044,7 @@ var IDLE_LIMIT = 120000, MAX_TICK_GAP = 2500, SAMPLE_MAX_AGE = 3500;
 var PET_BEAT_TIMEOUT = 30000, PET_STALL_GAP = 3000, PET_STALL_GRACE = 5000;
 var FIGHT_OVERTIME_SECONDS = 2 * 3600;
 var bank = { version: 1, settings: null, days: {} };
+var cachedPetSkin = null;
 var masked = true, tracking = false, signedOff = false, fatalStorage = false;
 var mainValid = false, storageProblem = "", recovered = false, dirty = false;
 var lastTick = 0, previousInput = null, lastHeartbeat = 0, lastSave = 0;
@@ -867,14 +1058,15 @@ var pinned = false, pinPending = false, pinDesired = false, pinRemember = false;
 var pinStarted = 0, pinResultPath = "", pinPreviousTitle = "", pinTimer = null;
 var petStarting = false, petRunning = false, petStarted = 0, petLastHeartbeat = 0, petLastState = "";
 var lastAppTick = 0, petStallGraceUntil = 0;
-var petAlivePath = "", petStatePath = "", petBeatPath = "", petReadyPath = "", petControlPath = "", petNoticePath = "", petEventsPath = "", petPosPath = "";
+var petAlivePath = "", petStatePath = "", petBeatPath = "", petReadyPath = "", petControlPath = "", petNoticeDirectory = "", petEventsPath = "", petPosPath = "";
+var petNoticeSequence = 0;
 var petPreviousTitle = "", petTargetTitle = "", petPanelVisible = true, petParentHandle = "";
 var lastBurnStage = "";
 var petTopMost = true, petPositionX = null, petPositionY = null, petBounds = null, panelAnchor = null;
 var celebrateUntil = 0, milestoneDay = "", milestoneStage = 0;
 var goalDay = "", goalSeenEarned = null, goalAnnounced = null;
 var receiptDayAmount = 0, receiptMonthAmount = 0;
-var theme = "deep", pendingTheme = "deep", historySelectedMonth = "";
+var theme = "deep", pendingTheme = "deep", historySelectedMonth = "", historyPeriodMode = "month", historyAnchorDate = "", historySelectedRange = null;
 var draftDayOverrides = {}, settingsMonthKey = "", settingsNextMonthKey = "";
 /* 三款主题分别记忆窗口透明度（60–100%）；玻璃默认 82%，其余默认不透明。 */
 var THEME_DEFAULT_ALPHA = { deep: 100, cream: 100, glass: 82 };
@@ -1096,6 +1288,28 @@ function deletePath(path) {
     if (fso.FileExists(path)) fso.DeleteFile(path, true);
   } catch (e) {}
 }
+function publishPetNotice(message) {
+  if (!petNoticeDirectory) return false;
+  var temporaryPath = "";
+  try {
+    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    if (!fso.FolderExists(petNoticeDirectory)) return false;
+    petNoticeSequence++;
+    var sequence = String(petNoticeSequence);
+    while (sequence.length < 16) sequence = "0" + sequence;
+    var uniqueId = sequence + "-" + new Date().getTime() + "-" + Math.floor(Math.random() * 1000000000);
+    temporaryPath = petNoticeDirectory + "\\" + uniqueId + ".tmp";
+    var committedPath = petNoticeDirectory + "\\" + uniqueId + ".notice";
+    var file = fso.CreateTextFile(temporaryPath, false, true);
+    file.Write(String(message));
+    file.Close();
+    fso.MoveFile(temporaryPath, committedPath);
+    return true;
+  } catch (e) {
+    deletePath(temporaryPath);
+    return false;
+  }
+}
 var STARTUP_LINK_NAME = "WorkEncourager-WorkBank.lnk";
 var STARTUP_LINK_MARKER = "WorkEncourager WorkBank startup v1";
 function sameWindowsPath(left, right) {
@@ -1133,8 +1347,11 @@ function setWindowsAutostart(enabled) {
 function parseBank(raw) {
   try {
     var data = JSON.parse(raw);
-    if (!data || data.version !== 1 || !data.days || typeof data.days !== "object" ||
-        (data.settings !== null && !bankValidSettings(data.settings))) return null;
+    if (!data || data.version !== 1 || !data.days || typeof data.days !== "object") return null;
+    if (data.settings && typeof data.settings === "object" &&
+        Object.prototype.hasOwnProperty.call(data.settings, "petSkin") && !bankValidPetSkin(data.settings.petSkin))
+      data.settings.petSkin = "default";
+    if (data.settings !== null && !bankValidSettings(data.settings)) return null;
     for (var key in data.days) {
       if (!Object.prototype.hasOwnProperty.call(data.days, key)) continue;
       var d = data.days[key];
@@ -1179,6 +1396,7 @@ function loadBank() {
       return;
     }
     bank = data;
+    cachedPetSkin = null;
     masked = !bank.settings || bank.settings.maskByDefault !== false;
     theme = normalizeTheme(bank.settings && bank.settings.theme);
     pendingTheme = theme;
@@ -1297,7 +1515,7 @@ function requestPin(desired, remember) {
 /* 桌宠与主窗口仅通过临时文件交换展示状态、位置和操作。 */
 function petLaunchCommand(title, x, y) {
   var args = [psQuote(title), psQuote(appPath("assets")), psQuote(petAlivePath), psQuote(petStatePath),
-    psQuote(petBeatPath), psQuote(petReadyPath), psQuote(petControlPath), psQuote(petNoticePath),
+    psQuote(petBeatPath), psQuote(petReadyPath), psQuote(petControlPath), psQuote(petNoticeDirectory),
     psQuote(petEventsPath), psQuote(petPosPath)];
   return "$ErrorActionPreference='Stop';try { Add-Type -Path " + psQuote(appPath("DesktopPet.cs")) +
     " -ReferencedAssemblies @('System.Windows.Forms','System.Drawing');[WorkBankPet]::Run(" + args.join(",") +
@@ -1378,7 +1596,7 @@ function writePetState() {
   var state = petState() + "|" + (bank.settings && bank.settings.motion === false ? "0" : "1") + "|" +
     (tracking ? "1" : "0") + "|" + (petPanelVisible ? "1" : "0") + "|" + (miniVisible() ? (selectedMiniMode === "hover" ? "2" : "1") : "0") + "|" +
     theme + "|" + percent + "|" + amount + "|" + detail + "|" + selectedMiniMode + "|" + bankLockMode(bank.settings) + "|" +
-    (restReminderPending ? "1" : "0") + "|" + petTip();
+    (restReminderPending ? "1" : "0") + "|" + petTip() + "|skin=" + activePetSkin();
   if (state !== petLastState && writePath(petStatePath, state, true)) petLastState = state;
 }
 function readPetBounds() {
@@ -1421,8 +1639,13 @@ function cleanupPetFiles() {
   deletePath(petBeatPath);
   deletePath(petReadyPath);
   deletePath(petControlPath);
-  deletePath(petNoticePath);
   deletePath(petPosPath);
+  if (petNoticeDirectory) {
+    try {
+      var noticeFso = new ActiveXObject("Scripting.FileSystemObject");
+      if (noticeFso.FolderExists(petNoticeDirectory)) noticeFso.DeleteFolder(petNoticeDirectory, true);
+    } catch (e) {}
+  }
   if (petEventsPath) {
     try {
       var fso = new ActiveXObject("Scripting.FileSystemObject");
@@ -1521,10 +1744,12 @@ function startPet() {
     petBeatPath = base + ".beat";
     petReadyPath = base + ".ready";
     petControlPath = base + ".control";
-    petNoticePath = base + ".notice";
+    petNoticeDirectory = base + ".notices";
+    petNoticeSequence = 0;
     petEventsPath = base + ".events";
     petPosPath = base + ".pos";
     fso.CreateFolder(petEventsPath);
+    fso.CreateFolder(petNoticeDirectory);
     if (!writePath(petAlivePath, "alive", false)) throw new Error("heartbeat failed");
     petPreviousTitle = document.title;
     petTargetTitle = petPreviousTitle + " [" + token + "]";
@@ -1862,7 +2087,7 @@ function checkMilestone(now, pct) {
 }
 function announceGoal(name) {
   var message = name + "，赚到了 ✓";
-  if (petRunning && petNoticePath && writePath(petNoticePath, "goal|" + message, true)) return;
+  if (petRunning && !petPanelVisible && petNoticeDirectory && publishPetNotice("goal|" + message)) return;
   showToast(message);
 }
 function checkGoalReached(day, now) {
@@ -1999,8 +2224,7 @@ function showToast(message) {
   if (petRunning && !petPanelVisible) {
     var notice = message.indexOf("整点") >= 0 || message.indexOf("时薪参考") === 0 ? "hour" :
       (message.indexOf("Alt+R") >= 0 ? "rest" : "attention");
-    writePath(petNoticePath, notice, true);
-    return;
+    if (publishPetNotice(notice)) return;
   }
   text("toast", message);
   $id("toast").className = "toast";
@@ -2159,7 +2383,9 @@ function openSettings() {
     petPanelVisible = true;
     showPanelNearPet();
   }
-  var s = bank.settings;
+  var s = bank.settings, customPetImage = bankHasCustomPetImage();
+  $id("inPetSkin").value = bankPetSkin(s, customPetImage);
+  $id("customSkinOption").disabled = !customPetImage;
   $id("inSalary").value = s ? s.salary : "";
   $id("inMonthHours").value = s ? s.monthHours : "174";
   $id("inDayHours").value = s ? s.dayHours : "8";
@@ -2212,6 +2438,7 @@ function saveSettings() {
     maskByDefault: $id("inMask").checked, announce: $id("inAnnounce").checked, motion: $id("inMotion").checked,
     miniMode: /^(always|hover|off)$/.test($id("inMiniMode").value) ? $id("inMiniMode").value : "always",
     miniInfo: $id("inMiniMode").value !== "off",
+    petSkin: bankPetSkin({ petSkin: $id("inPetSkin").value }, bankHasCustomPetImage()),
     autoStart: $id("inAutoStart").checked,
     autoLaunch: $id("inAutoLaunch").checked,
     lockMode: $id("inLockMode").value,
@@ -2287,6 +2514,7 @@ function saveSettings() {
     render(new Date().getTime());
     return;
   }
+  cachedPetSkin = settings.petSkin;
   savedThemeAlpha = copyThemeAlpha(alphaDraft);
   theme = chosenTheme;
   pendingTheme = chosenTheme;
@@ -2347,24 +2575,84 @@ function signOff() {
   $id("receiptModal").className = "modal";
   render(now);
 }
-function renderHistory() {
-  var keys = [], rows = "", bars = "", month = historySelectedMonth;
-  var year = Number(month.substring(0, 4)), monthNumber = Number(month.substring(5, 7));
-  var daysInMonth = new Date(year, monthNumber, 0).getDate(), maxSeconds = 0;
-  for (var key in bank.days) {
-    if (Object.prototype.hasOwnProperty.call(bank.days, key) && /^\d{4}-\d{2}-\d{2}$/.test(key) && key.substring(0, 7) === month) {
-      keys.push(key);
-      maxSeconds = Math.max(maxSeconds, bank.days[key].activeSeconds);
-    }
+function historyFormatRange(range) {
+  if (range.type === "month") return range.start.substring(0, 7);
+  var lastDate = bankHistoryDate(range.end);
+  lastDate.setDate(lastDate.getDate() - 1);
+  return range.start + " – " + bankHistoryDateKey(lastDate);
+}
+function historyCalendarHtml(range, maxSeconds) {
+  var labels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"], html = "<thead><tr>";
+  for (var h = 0; h < labels.length; h++) html += "<th scope='col'>" + labels[h] + "</th>";
+  html += "</tr></thead><tbody><tr>";
+  var cursor = bankHistoryDate(range.start), cell = 0;
+  if (range.type === "month") cell = (cursor.getDay() + 6) % 7;
+  for (var blank = 0; blank < cell; blank++) html += "<td class='calendar-empty' aria-hidden='true'></td>";
+  while (cursor && bankHistoryDateKey(cursor) < range.end) {
+    if (cell > 0 && cell % 7 === 0) html += "</tr><tr>";
+    var date = bankHistoryDateKey(cursor), day = bank.days[date], seconds = day ? day.activeSeconds : 0;
+    var level = day && seconds > 0 && maxSeconds > 0 ? Math.min(4, Math.max(1, Math.ceil(seconds / maxSeconds * 4))) : 0;
+    var kind = !day ? " no-record" : (seconds > 0 ? " activity-" + level : " zero-record");
+    var accessible = day ? date + "，已记录，活跃工时 " + duration(seconds) : date + "，无记录";
+    var visibleValue = !day ? "无记录" : (seconds > 0 ? (seconds / 3600).toFixed(1) + "h" : "0h");
+    html += "<td><span class='calendar-day" + kind + "' role='img' tabindex='0' title='" + accessible + "' aria-label='" + accessible + "'>" +
+      "<span class='calendar-date'>" + cursor.getDate() + "</span><span class='calendar-value'>" + visibleValue + "</span></span></td>";
+    cell++;
+    cursor.setDate(cursor.getDate() + 1);
   }
-  for (var dayNumber = 1; dayNumber <= daysInMonth; dayNumber++) {
-    var date = month + "-" + pad(dayNumber), record = bank.days[date];
+  while (cell % 7 !== 0) { html += "<td class='calendar-empty' aria-hidden='true'></td>"; cell++; }
+  return html + "</tr></tbody>";
+}
+function historyWeekdayChartHtml(range) {
+  var averages = bankWeekdayAverages(bank.days, range), names = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+  var maxSeconds = 0, recordedDays = 0;
+  for (var i = 0; i < averages.length; i++) {
+    maxSeconds = Math.max(maxSeconds, averages[i].averageActiveSeconds);
+    recordedDays += averages[i].days;
+  }
+  if (!recordedDays) return "<div class='history-no-data' role='status'>所选周期暂无可统计的活跃记录</div>";
+  var html = "";
+  for (var j = 0; j < averages.length; j++) {
+    var average = averages[j].averageActiveSeconds, width = maxSeconds > 0 ? Math.round(average / maxSeconds * 100) : 0;
+    var accessible = names[j] + "，平均活跃工时 " + duration(average) + "，基于 " + averages[j].days + " 天记录";
+    html += "<div class='weekday-row' role='img' tabindex='0' title='" + accessible + "' aria-label='" + accessible + "'>" +
+      "<span class='weekday-name'>" + names[j] + "</span><span class='weekday-track-wrap'><span class='weekday-track' aria-hidden='true'><span class='weekday-fill' style='display:block;width:" + width + "%'></span></span></span>" +
+      "<span class='weekday-value'>" + (average / 3600).toFixed(2) + "h</span><span class='weekday-count'>" + averages[j].days + " 天</span></div>";
+  }
+  return html;
+}
+function renderHistory() {
+  var range, keys = [], rows = "", bars = "", maxSeconds = 0;
+  if (historyPeriodMode === "week") {
+    if (!bankValidDate(historyAnchorDate)) historyAnchorDate = bankValidMonth(historySelectedMonth) ? historySelectedMonth + "-01" : bankDate(new Date().getTime());
+    historySelectedMonth = historyAnchorDate.substring(0, 7);
+    range = bankWeekRange(historyAnchorDate);
+  } else {
+    if (!bankValidMonth(historySelectedMonth)) historySelectedMonth = bankDate(new Date().getTime()).substring(0, 7);
+    range = bankMonthRange(historySelectedMonth);
+  }
+  if (!range) return;
+  historySelectedRange = range;
+  var cursor = bankHistoryDate(range.start);
+  while (cursor && bankHistoryDateKey(cursor) < range.end) {
+    var date = bankHistoryDateKey(cursor), record = bank.days[date];
+    if (record) {
+      keys.push(date);
+      maxSeconds = Math.max(maxSeconds, record.activeSeconds);
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  cursor = bankHistoryDate(range.start);
+  while (cursor && bankHistoryDateKey(cursor) < range.end) {
+    var date = bankHistoryDateKey(cursor), dayNumber = cursor.getDate(), record = bank.days[date];
     var seconds = record ? record.activeSeconds : 0;
     var height = maxSeconds > 0 ? Math.round(seconds / maxSeconds * 100) : 0;
     var label = date + (record ? " 活跃 " + duration(seconds) : " 暂无记录");
-    bars += "<button type='button' class='month-bar' title='" + label + "' aria-label='" + label + "'>" +
+    var showDay = historyPeriodMode === "week" || dayNumber === 1 || dayNumber % 5 === 0 || dayNumber === 31;
+    bars += "<button type='button' class='month-bar' data-recorded='" + (record ? "true" : "false") + "' title='" + label + "' aria-label='" + label + "'>" +
       "<span class='month-bar-fill' style='height:" + height + "%'></span>" +
-      "<span class='month-bar-day'>" + (dayNumber === 1 || dayNumber % 5 === 0 || dayNumber === daysInMonth ? dayNumber : "") + "</span></button>";
+      "<span class='month-bar-day'>" + (showDay ? dayNumber : "") + "</span></button>";
+    cursor.setDate(cursor.getDate() + 1);
   }
   keys.sort(); keys.reverse();
   for (var i = 0; i < keys.length; i++) {
@@ -2374,10 +2662,34 @@ function renderHistory() {
     rows += "<tr><td>" + keys[i] + "<span class='history-mode'>" + modeLabel + "</span></td><td>" + duration(day.activeSeconds) + "</td><td>" + duration(bankManualMinutes(day) * 60) +
       "</td><td>" + duration(bankOvertime(day)) + "</td><td>" + money(bankDayAmount(day)) + "</td></tr>";
   }
-  text("historyMonth", month);
-  text("historyScale", "每日活跃工时 · 峰值 " + (maxSeconds / 3600).toFixed(2) + " 小时；悬停或聚焦查看详情");
+  var periodLabel = historyFormatRange(range), totals = bankPeriodTotals(bank.days, range);
+  var comparison = bankPeriodComparison(bank.days, range);
+  text("historyMonth", periodLabel);
+  text("historyScale", (range.type === "week" ? "每周" : "每月") + "每日活跃工时 · 峰值 " + (maxSeconds / 3600).toFixed(2) + " 小时；悬停或聚焦柱条可查看详情");
+  text("historyPeriodActive", duration(totals.activeSeconds));
+  text("historyPeriodOvertime", duration(totals.overtimeSeconds));
+  text("historyPeriodAmount", money(totals.amount));
+  $id("historyPeriodAmount").setAttribute("aria-label", "所选周期赚到金额 " + money(totals.amount));
+  text("historyPeriodDays", totals.days + " 天");
+  text("historyPeriodStatus", totals.days ? "本期有 " + totals.days + " 天保存记录" : "本期暂无保存的活跃记录");
+  var comparisonText = "暂无可比记录（上一周期没有已保存的活跃记录）";
+  if (comparison.previous && comparison.previous.days > 0) {
+    comparisonText = "较上一周期 " + historyFormatRange(comparison.previousRange) + "：活跃工时 " + duration(totals.activeSeconds) + " / " + duration(comparison.previous.activeSeconds) +
+      "；加班 " + duration(totals.overtimeSeconds) + " / " + duration(comparison.previous.overtimeSeconds) + "；赚到 " + money(totals.amount) + " / " + money(comparison.previous.amount) +
+      "；记录天数 " + totals.days + " / " + comparison.previous.days + " 天";
+  }
+  text("historyPeriodComparison", comparisonText);
+  $id("historyPeriod").value = historyPeriodMode;
+  $id("btnPrevMonth").innerText = historyPeriodMode === "week" ? "上周" : "上月";
+  $id("btnNextMonth").innerText = historyPeriodMode === "week" ? "下周" : "下月";
+  $id("monthChart").className = "month-chart" + (historyPeriodMode === "week" ? " history-week" : "");
+  $id("monthChart").setAttribute("aria-label", (range.type === "week" ? "每周" : "每月") + "每日活跃工时");
   $id("monthChart").innerHTML = bars;
-  $id("historyBody").innerHTML = rows || "<tr><td colspan='5' style='text-align:center'>本月暂无记录</td></tr>";
+  $id("activityCalendar").setAttribute("aria-label", periodLabel + " 日历式每日活跃工时");
+  $id("activityCalendar").innerHTML = historyCalendarHtml(range, maxSeconds);
+  $id("weekdayAverageChart").setAttribute("aria-label", periodLabel + " 星期平均活跃工时");
+  $id("weekdayAverageChart").innerHTML = historyWeekdayChartHtml(range);
+  $id("historyBody").innerHTML = rows || "<tr><td colspan='5' style='text-align:center'>本期暂无记录</td></tr>";
 }
 function csvCell(value) {
   var textValue = String(value === null || typeof value === "undefined" ? "" : value);
@@ -2480,16 +2792,39 @@ function chooseDataExport(kind) {
     alert("无法打开系统文件选择窗口。原账本没有变化。");
   }
 }
+function selectHistoryPeriod(period) {
+  if (period !== "week" && period !== "month") return;
+  if (!bankValidDate(historyAnchorDate)) historyAnchorDate = bankValidMonth(historySelectedMonth) ? historySelectedMonth + "-01" : bankDate(new Date().getTime());
+  historyPeriodMode = period;
+  historySelectedMonth = historyAnchorDate.substring(0, 7);
+  renderHistory();
+}
 function showHistory() {
-  historySelectedMonth = bankDate(new Date().getTime()).substring(0, 7);
+  historyAnchorDate = bankDate(new Date().getTime());
+  historySelectedMonth = historyAnchorDate.substring(0, 7);
+  historyPeriodMode = "month";
   renderHistory();
   $id("historyModal").className = "modal";
 }
-function moveHistoryMonth(delta) {
-  var year = Number(historySelectedMonth.substring(0, 4)), month = Number(historySelectedMonth.substring(5, 7));
-  var date = new Date(year, month - 1 + delta, 1);
-  historySelectedMonth = date.getFullYear() + "-" + pad(date.getMonth() + 1);
+function moveHistoryPeriod(delta) {
+  var amount = Number(delta), date = bankHistoryDate(historyAnchorDate);
+  if (!isFinite(amount) || !amount) return;
+  if (!date) date = bankValidMonth(historySelectedMonth) ? bankHistoryDate(historySelectedMonth + "-01") : bankHistoryDate(bankDate(new Date().getTime()));
+  if (historyPeriodMode === "week") date.setDate(date.getDate() + amount * 7);
+  else {
+    var targetMonth = new Date(date.getFullYear(), date.getMonth() + amount, 1);
+    var targetDay = Math.min(date.getDate(), new Date(targetMonth.getFullYear(), targetMonth.getMonth() + 1, 0).getDate());
+    targetMonth.setDate(targetDay);
+    date = targetMonth;
+  }
+  historyAnchorDate = bankHistoryDateKey(date);
+  historySelectedMonth = historyAnchorDate.substring(0, 7);
   renderHistory();
+}
+function moveHistoryMonth(delta) {
+  historyPeriodMode = "month";
+  if (!bankValidDate(historyAnchorDate) && bankValidMonth(historySelectedMonth)) historyAnchorDate = historySelectedMonth + "-01";
+  moveHistoryPeriod(delta);
 }
 function renderManual() {
   var date = $id("manualDate").value.replace(/^\s+|\s+$/g, ""), day = bank.days[date], html = "";
@@ -2686,8 +3021,9 @@ $id("btnCloseReceipt").onclick = function () { $id("receiptModal").className = "
 $id("btnHistory").onclick = showHistory;
 $id("btnBackup").onclick = function () { chooseDataExport("json"); };
 $id("btnExportCsv").onclick = function () { chooseDataExport("csv"); };
-$id("btnPrevMonth").onclick = function () { moveHistoryMonth(-1); };
-$id("btnNextMonth").onclick = function () { moveHistoryMonth(1); };
+$id("btnPrevMonth").onclick = function () { moveHistoryPeriod(-1); };
+$id("btnNextMonth").onclick = function () { moveHistoryPeriod(1); };
+$id("historyPeriod").onchange = function () { selectHistoryPeriod(this.value); };
 $id("btnCloseHistory").onclick = function () { $id("historyModal").className = "modal hidden"; };
 $id("btnManual").onclick = openManual;
 $id("btnSaveManual").onclick = saveManual;

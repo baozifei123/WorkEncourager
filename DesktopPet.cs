@@ -113,19 +113,23 @@ public sealed class WorkBankPet : Form
     private readonly string beatPath;
     private readonly string readyPath;
     private readonly string controlPath;
-    private readonly string noticePath;
+    private readonly string noticeDirectory;
     private readonly string positionPath;
     private readonly string eventDirectory;
-    private readonly Bitmap normalFrame;
-    private readonly Bitmap blinkFrame;
-    private readonly Bitmap waveFrame;
-    private readonly Bitmap celebrateFrame;
-    private readonly Bitmap workingFrame;
-    private readonly Bitmap sprintFrame;
-    private readonly Bitmap fightFrame;
-    private readonly Bitmap fightRaisedFrame;
+    private readonly string imageDirectory;
+    private Bitmap normalFrame;
+    private Bitmap blinkFrame;
+    private Bitmap tiredFrame;
+    private Bitmap waveFrame;
+    private Bitmap celebrateFrame;
+    private Bitmap workingFrame;
+    private Bitmap sprintFrame;
+    private Bitmap fightFrame;
+    private Bitmap fightRaisedFrame;
+    private string currentSkinId = "";
     private readonly Timer timer;
     private readonly ToolTip tooltip;
+    private readonly PetNoticeBubble notificationBubble;
     private readonly ContextMenuStrip menu;
     private readonly ContextMenuStrip trayMenu;
     private readonly NotifyIcon trayIcon;
@@ -170,13 +174,14 @@ public sealed class WorkBankPet : Form
     private DateTime lastTickAt = DateTime.MinValue;
     private DateTime aliveGraceUntil = DateTime.MinValue;
     private DateTime pendingShow = DateTime.MinValue;
+    private DateTime noticeVisibleUntil = DateTime.MinValue;
     private DateTime lastTopMostCheck = DateTime.MinValue;
     private DateTime topMostPausedUntil = DateTime.MinValue;
     private string lastBounds = "";
     private int tickCount;
 
     private WorkBankPet(IntPtr parent, string imageDirectory, string alive, string state, string beat,
-        string ready, string control, string notice, string events, string positions, bool onTop, int initialX, int initialY)
+        string ready, string control, string notices, string events, string positions, bool onTop, int initialX, int initialY)
     {
         parentWindow = parent;
         alivePath = alive;
@@ -184,17 +189,11 @@ public sealed class WorkBankPet : Form
         beatPath = beat;
         readyPath = ready;
         controlPath = control;
-        noticePath = notice;
+        noticeDirectory = notices;
         positionPath = positions;
         eventDirectory = events;
-        normalFrame = LoadPreferredFrame(imageDirectory, "whale-character.png");
-        blinkFrame = LoadPreferredFrame(imageDirectory, "whale-blink.png");
-        waveFrame = LoadPreferredFrame(imageDirectory, "whale-wave.png");
-        celebrateFrame = LoadPreferredFrame(imageDirectory, "whale-celebrate.png");
-        workingFrame = LoadPreferredFrame(imageDirectory, "whale-working.png");
-        sprintFrame = LoadPreferredFrame(imageDirectory, "whale-sprint.png");
-        fightFrame = LoadPreferredFrame(imageDirectory, "whale-fight.png");
-        fightRaisedFrame = CreateRaisedFrame(fightFrame);
+        this.imageDirectory = imageDirectory;
+        SetPetSkin(SkinIdFromState(ReadStateText(statePath), File.Exists(Path.Combine(imageDirectory, "custom-character.png"))));
 
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
@@ -230,6 +229,7 @@ public sealed class WorkBankPet : Form
         tooltip = new ToolTip();
         tooltip.ShowAlways = true;
         UpdateTooltip();
+        notificationBubble = new PetNoticeBubble();
         mini = new MiniInfoForm(onTop);
         mini.OpenRequested += delegate { RequestShowPanel(); };
         mini.AmountRequested += delegate { QueueEvent("privacy"); };
@@ -281,18 +281,126 @@ public sealed class WorkBankPet : Form
         return (Icon)SystemIcons.Application.Clone();
     }
 
-    private static Bitmap LoadPreferredFrame(string imageDirectory, string fallback)
+    private static readonly string[] DefaultPoseFiles = {
+        "whale-character.png", "whale-blink.png", "whale-tired.png", "whale-wave.png",
+        "whale-celebrate.png", "whale-working.png", "whale-sprint.png", "whale-fight.png"
+    };
+    private static readonly string[] SkinPoseFiles = {
+        "character.png", "blink.png", "tired.png", "wave.png",
+        "celebrate.png", "working.png", "sprint.png", "fight.png"
+    };
+
+    internal static string NormalizePetSkinId(string skinId)
     {
-        string custom = Path.Combine(imageDirectory, "custom-character.png");
-        if (File.Exists(custom))
+        return skinId == "warm-assistant" || skinId == "armored-whale" || skinId == "custom" ? skinId : "default";
+    }
+
+    internal static string SkinIdFromState(string state, bool customAvailable)
+    {
+        if (!String.IsNullOrEmpty(state))
         {
-            try { return LoadFrame(custom); }
-            catch (ArgumentException) { }
-            catch (OutOfMemoryException) { }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            string[] values = state.Trim().Split('|');
+            if (values.Length > 0 && values[values.Length - 1].StartsWith("skin=", StringComparison.Ordinal))
+                return NormalizePetSkinId(values[values.Length - 1].Substring(5));
         }
-        return LoadFrame(Path.Combine(imageDirectory, fallback));
+        return customAvailable ? "custom" : "default";
+    }
+
+    private static string ReadStateText(string path)
+    {
+        try { return File.Exists(path) ? File.ReadAllText(path) : ""; }
+        catch (IOException) { return ""; }
+        catch (UnauthorizedAccessException) { return ""; }
+    }
+
+    private static string SkinFramePath(string imageDirectory, string skinId, int pose)
+    {
+        return skinId == "default"
+            ? Path.Combine(imageDirectory, DefaultPoseFiles[pose])
+            : Path.Combine(imageDirectory, "skins", skinId, SkinPoseFiles[pose]);
+    }
+
+    private static Bitmap TryLoadFrame(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try { return LoadFrame(path); }
+        catch (ArgumentException) { return null; }
+        catch (OutOfMemoryException) { return null; }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        catch (ExternalException) { return null; }
+    }
+
+    private static Bitmap CloneFrame(Bitmap source)
+    {
+        Bitmap clone = new Bitmap(source.Width, source.Height, PixelFormat.Format32bppPArgb);
+        using (Graphics graphics = Graphics.FromImage(clone)) graphics.DrawImageUnscaled(source, 0, 0);
+        return clone;
+    }
+
+    private static Bitmap EmptyFrame()
+    {
+        Bitmap frame = new Bitmap(180, 240, PixelFormat.Format32bppPArgb);
+        using (Graphics graphics = Graphics.FromImage(frame)) graphics.Clear(Color.Transparent);
+        return frame;
+    }
+
+    internal static Bitmap[] LoadSkinFrames(string imageDirectory, string skinId, out string resolvedSkinId)
+    {
+        string selected = NormalizePetSkinId(skinId);
+        if (selected == "custom")
+        {
+            Bitmap custom = TryLoadFrame(Path.Combine(imageDirectory, "custom-character.png"));
+            if (custom != null)
+            {
+                Bitmap[] staticFrames = new Bitmap[SkinPoseFiles.Length];
+                staticFrames[0] = custom;
+                for (int i = 1; i < staticFrames.Length; i++) staticFrames[i] = CloneFrame(custom);
+                resolvedSkinId = "custom";
+                return staticFrames;
+            }
+            selected = "default";
+        }
+
+        Bitmap idle = TryLoadFrame(SkinFramePath(imageDirectory, selected, 0));
+        if (idle == null && selected != "default")
+        {
+            selected = "default";
+            idle = TryLoadFrame(SkinFramePath(imageDirectory, selected, 0));
+        }
+        if (idle == null) idle = EmptyFrame();
+
+        Bitmap[] frames = new Bitmap[SkinPoseFiles.Length];
+        frames[0] = idle;
+        for (int i = 1; i < frames.Length; i++)
+        {
+            Bitmap pose = TryLoadFrame(SkinFramePath(imageDirectory, selected, i));
+            frames[i] = pose ?? CloneFrame(idle);
+        }
+        resolvedSkinId = selected;
+        return frames;
+    }
+
+    private void SetPetSkin(string skinId)
+    {
+        string selected = NormalizePetSkinId(skinId);
+        if (selected == currentSkinId) return;
+        string resolved;
+        Bitmap[] frames = LoadSkinFrames(imageDirectory, selected, out resolved);
+        Bitmap raised = CreateRaisedFrame(frames[7]);
+        Bitmap[] previous = { normalFrame, blinkFrame, tiredFrame, waveFrame, celebrateFrame, workingFrame, sprintFrame, fightFrame, fightRaisedFrame };
+        normalFrame = frames[0];
+        blinkFrame = frames[1];
+        tiredFrame = frames[2];
+        waveFrame = frames[3];
+        celebrateFrame = frames[4];
+        workingFrame = frames[5];
+        sprintFrame = frames[6];
+        fightFrame = frames[7];
+        fightRaisedFrame = raised;
+        currentSkinId = selected;
+        shownFrame = "";
+        for (int i = 0; i < previous.Length; i++) if (previous[i] != null) previous[i].Dispose();
     }
 
     private static Bitmap LoadFrame(string path)
@@ -466,13 +574,31 @@ public sealed class WorkBankPet : Form
                 parentVisible = IsWindowVisible(parentWindow) && !IsIconic(parentWindow);
                 FocusParent(parentWindow);
             }
-            if (File.Exists(noticePath))
+            Rectangle notificationPet = new Rectangle(Left, Top, Width, Height);
+            Rectangle notificationWork = Screen.FromPoint(new Point(Left + Width / 2, Top + Height / 2)).WorkingArea;
+            notificationBubble.UpdatePetBounds(notificationPet, notificationWork);
+            notificationBubble.Expire(now);
+            if (notificationBubble.CanShowNext(now) && now >= noticeVisibleUntil)
             {
-                string notice = ReadNotice(noticePath);
-                File.Delete(noticePath);
-                string message = NoticeMessage(notice);
-                topMostPausedUntil = DateTime.UtcNow.AddMilliseconds(5500);
-                tooltip.Show(message, this, new Point(Width / 2, 12), 5000);
+                TryPresentNextNotice(noticeDirectory,
+                    delegate(string message)
+                    {
+                        tooltip.Hide(this);
+                        if (!notificationBubble.ShowMessage(message, notificationPet, notificationWork, DateTime.UtcNow)) return false;
+                        topMostPausedUntil = notificationBubble.VisibleUntil.AddMilliseconds(500);
+                        return true;
+                    },
+                    delegate(string message)
+                    {
+                        try
+                        {
+                            tooltip.Show(message, this, new Point(Width / 2, 12), 5000);
+                            noticeVisibleUntil = DateTime.UtcNow.AddMilliseconds(5500);
+                            topMostPausedUntil = noticeVisibleUntil;
+                            return true;
+                        }
+                        catch (Exception) { return false; }
+                    });
             }
             WritePosition(false);
             tickCount++;
@@ -546,6 +672,7 @@ public sealed class WorkBankPet : Form
         if (state == "celebrate") return "celebrate";
         if (state == "overtime") return "fight";
         if (state == "overtime-steady") return "working";
+        if (state == "paused" || state == "idle") return "tired";
         if ((state == "active" || state == "urgent") && percent >= 90) return "sprint";
         if ((state == "active" || state == "urgent") && percent >= 50) return "working";
         return "normal";
@@ -560,6 +687,50 @@ public sealed class WorkBankPet : Form
     public static string ReadNotice(string path)
     {
         return File.ReadAllText(path, Encoding.Unicode).Trim();
+    }
+
+    public static string[] PendingNoticeFiles(string directory)
+    {
+        if (String.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return new string[0];
+        try
+        {
+            string[] paths = Directory.GetFiles(directory, "*.notice", SearchOption.TopDirectoryOnly);
+            Array.Sort(paths, StringComparer.Ordinal);
+            return paths;
+        }
+        catch (IOException) { return new string[0]; }
+        catch (UnauthorizedAccessException) { return new string[0]; }
+    }
+
+    public static bool TryPresentNextNotice(string directory, Func<string, bool> present, Func<string, bool> fallback)
+    {
+        string[] paths = PendingNoticeFiles(directory);
+        if (paths.Length == 0) return false;
+        string message;
+        try { message = NoticeMessage(ReadNotice(paths[0])); }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+
+        bool displayed = false;
+        try { if (present != null) displayed = present(message); }
+        catch (Exception) { displayed = false; }
+        if (!displayed)
+        {
+            try { if (fallback != null) displayed = fallback(message); }
+            catch (Exception) { displayed = false; }
+        }
+        if (!displayed) return false;
+        try { File.Delete(paths[0]); return true; }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    public static void DeleteNoticeDirectory(string directory)
+    {
+        if (String.IsNullOrEmpty(directory)) return;
+        try { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     public static string NoticeMessage(string notice)
@@ -608,11 +779,20 @@ public sealed class WorkBankPet : Form
         lastHeartbeat = DateTime.UtcNow;
     }
 
+    private static string JoinTip(string[] values, int start)
+    {
+        int end = values.Length;
+        if (end > start && values[end - 1].StartsWith("skin=", StringComparison.Ordinal)) end--;
+        return end <= start ? "" : String.Join("|", values, start, end - start);
+    }
+
     private void ReadState()
     {
         if (!File.Exists(statePath)) return;
         string[] values = File.ReadAllText(statePath).Trim().Split('|');
         if (values.Length < 2) return;
+        string marker = values[values.Length - 1];
+        if (marker.StartsWith("skin=", StringComparison.Ordinal)) SetPetSkin(marker.Substring(5));
         currentState = values[0];
         motion = values[1] != "0";
         isTracking = values.Length >= 3 ? values[2] == "1" : false;
@@ -632,12 +812,12 @@ public sealed class WorkBankPet : Form
                 if (values.Length >= 13 && (values[11] == "0" || values[11] == "1"))
                 {
                     restReminderPending = values[11] == "1";
-                    currentTip = String.Join("|", values, 12, values.Length - 12);
+                    currentTip = JoinTip(values, 12);
                 }
                 else
                 {
                     restReminderPending = false;
-                    currentTip = String.Join("|", values, 11, values.Length - 11);
+                    currentTip = JoinTip(values, 11);
                 }
             }
             else
@@ -645,7 +825,7 @@ public sealed class WorkBankPet : Form
                 miniMode = values[4] == "2" ? 2 : (values[4] == "1" ? 1 : 0);
                 miniPreference = miniMode == 2 ? "hover" : (miniMode == 1 ? "always" : "off");
                 ConfigureSessionNotifications("off");
-                currentTip = String.Join("|", values, 9, values.Length - 9);
+                currentTip = JoinTip(values, 9);
             }
         }
         else
@@ -653,7 +833,7 @@ public sealed class WorkBankPet : Form
             miniMode = 0;
             miniPreference = "off";
             ConfigureSessionNotifications("off");
-            currentTip = values.Length >= 5 ? String.Join("|", values, 4, values.Length - 4) : "";
+            currentTip = values.Length >= 5 ? JoinTip(values, 4) : "";
         }
         trackingItem.Text = currentState == "unconfigured" ? "设置并开始记录" : (isTracking ? "暂停记录" : "开始记录");
         UpdateTooltip();
@@ -844,12 +1024,14 @@ public sealed class WorkBankPet : Form
             menu.Dispose();
             normalFrame.Dispose();
             blinkFrame.Dispose();
+            tiredFrame.Dispose();
             waveFrame.Dispose();
             celebrateFrame.Dispose();
             workingFrame.Dispose();
             sprintFrame.Dispose();
             fightFrame.Dispose();
             fightRaisedFrame.Dispose();
+            notificationBubble.Dispose();
             mini.Dispose();
         }
         base.Dispose(disposing);
@@ -866,7 +1048,7 @@ public sealed class WorkBankPet : Form
     }
 
     public static void Run(string parentTitle, string imageDirectory, string alive, string state, string beat,
-        string ready, string control, string notice, string events, string positions, bool onTop, int initialX, int initialY)
+        string ready, string control, string notices, string events, string positions, bool onTop, int initialX, int initialY)
     {
         IntPtr parent = FindWindow(null, parentTitle);
         if (parent == IntPtr.Zero)
@@ -878,7 +1060,7 @@ public sealed class WorkBankPet : Form
         {
             SetProcessDPIAware();
             Application.EnableVisualStyles();
-            using (WorkBankPet pet = new WorkBankPet(parent, imageDirectory, alive, state, beat, ready, control, notice, events, positions, onTop, initialX, initialY))
+            using (WorkBankPet pet = new WorkBankPet(parent, imageDirectory, alive, state, beat, ready, control, notices, events, positions, onTop, initialX, initialY))
                 Application.Run(pet);
         }
         catch (Exception)
@@ -892,10 +1074,228 @@ public sealed class WorkBankPet : Form
             DeleteFile(state);
             DeleteFile(beat);
             DeleteFile(control);
-            DeleteFile(notice);
+            DeleteNoticeDirectory(notices);
             DeleteFile(positions);
             try { if (Directory.Exists(events)) Directory.Delete(events, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+    }
+}
+
+public sealed class PetNoticeBubble : Form
+{
+    private const int WS_EX_TOOLWINDOW = 0x00000080;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int TailSize = 12;
+    private const int Gap = 8;
+    public const int BubbleWidth = 320;
+    public const int BubbleHeight = 104;
+    public const int MinimumDisplayMilliseconds = 5000;
+
+    private readonly Label messageLabel;
+    private DateTime visibleUntil = DateTime.MinValue;
+    private int pointerEdge;
+
+    public PetNoticeBubble()
+    {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        ClientSize = new Size(BubbleWidth, BubbleHeight);
+        TopMost = true;
+        DoubleBuffered = true;
+        BackColor = Color.FromArgb(255, 251, 239);
+        ForeColor = Color.FromArgb(35, 53, 70);
+        AccessibleName = "桌宠通知气泡";
+        AccessibleDescription = "显示目标达成或提醒消息，不会激活或抢占输入焦点。";
+        messageLabel = new Label();
+        messageLabel.AutoSize = false;
+        messageLabel.AutoEllipsis = true;
+        messageLabel.BackColor = Color.Transparent;
+        messageLabel.ForeColor = ForeColor;
+        messageLabel.Font = new Font("Microsoft YaHei", 11f, FontStyle.Bold, GraphicsUnit.Point);
+        messageLabel.TextAlign = ContentAlignment.MiddleCenter;
+        Controls.Add(messageLabel);
+        SetBubbleRegion();
+        LayoutMessage();
+    }
+
+    protected override bool ShowWithoutActivation { get { return true; } }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams parameters = base.CreateParams;
+            parameters.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            return parameters;
+        }
+    }
+
+    public DateTime VisibleUntil { get { return visibleUntil; } }
+
+    public bool CanShowNext(DateTime nowUtc)
+    {
+        return nowUtc >= visibleUntil;
+    }
+
+    public bool ShowMessage(string message, Rectangle pet, Rectangle work, DateTime shownAtUtc)
+    {
+        if (String.IsNullOrEmpty(message)) return false;
+        messageLabel.Text = message;
+        visibleUntil = VisibleUntilAfter(shownAtUtc);
+        UpdatePetBounds(pet, work);
+        try
+        {
+            if (!Visible) Show();
+            else Invalidate();
+            return Visible;
+        }
+        catch (Exception) { return false; }
+    }
+
+    public void UpdatePetBounds(Rectangle pet, Rectangle work)
+    {
+        int nextPointer;
+        Rectangle target = BoundsFor(pet, work, BubbleWidth, BubbleHeight, Gap, out nextPointer);
+        if (Bounds != target) Bounds = target;
+        if (pointerEdge != nextPointer)
+        {
+            pointerEdge = nextPointer;
+            SetBubbleRegion();
+            LayoutMessage();
+            Invalidate();
+        }
+    }
+
+    public void Expire(DateTime nowUtc)
+    {
+        if (Visible && CanShowNext(nowUtc)) Hide();
+    }
+
+    public static DateTime VisibleUntilAfter(DateTime shownAtUtc)
+    {
+        return shownAtUtc.AddMilliseconds(MinimumDisplayMilliseconds);
+    }
+
+    public static Rectangle BoundsFor(Rectangle pet, Rectangle work)
+    {
+        int pointer;
+        return BoundsFor(pet, work, BubbleWidth, BubbleHeight, Gap, out pointer);
+    }
+
+    public static Rectangle BoundsFor(Rectangle pet, Rectangle work, int width, int height, int gap)
+    {
+        int pointer;
+        return BoundsFor(pet, work, width, height, gap, out pointer);
+    }
+
+    private static Rectangle BoundsFor(Rectangle pet, Rectangle work, int width, int height, int gap, out int pointer)
+    {
+        int safeWidth = Math.Max(1, Math.Min(width, Math.Max(1, work.Width)));
+        int safeHeight = Math.Max(1, Math.Min(height, Math.Max(1, work.Height)));
+        int x = Clamp(pet.Left + (pet.Width - safeWidth) / 2, work.Left, work.Right - safeWidth);
+        Rectangle above = new Rectangle(x, pet.Top - safeHeight - gap, safeWidth, safeHeight);
+        if (work.Contains(above) && !above.IntersectsWith(pet)) { pointer = 0; return above; }
+
+        Rectangle below = new Rectangle(x, pet.Bottom + gap, safeWidth, safeHeight);
+        if (work.Contains(below) && !below.IntersectsWith(pet)) { pointer = 1; return below; }
+
+        int y = Clamp(pet.Top + (pet.Height - safeHeight) / 2, work.Top, work.Bottom - safeHeight);
+        Rectangle left = new Rectangle(pet.Left - safeWidth - gap, y, safeWidth, safeHeight);
+        if (work.Contains(left) && !left.IntersectsWith(pet)) { pointer = 3; return left; }
+
+        Rectangle right = new Rectangle(pet.Right + gap, y, safeWidth, safeHeight);
+        if (work.Contains(right) && !right.IntersectsWith(pet)) { pointer = 2; return right; }
+
+        Rectangle clampedAbove = new Rectangle(x,
+            Clamp(above.Top, work.Top, work.Bottom - safeHeight), safeWidth, safeHeight);
+        if (!clampedAbove.IntersectsWith(pet)) { pointer = 0; return clampedAbove; }
+        Rectangle clampedBelow = new Rectangle(x,
+            Clamp(below.Top, work.Top, work.Bottom - safeHeight), safeWidth, safeHeight);
+        if (!clampedBelow.IntersectsWith(pet)) { pointer = 1; return clampedBelow; }
+        pointer = 0;
+        return clampedAbove;
+    }
+
+    private static int Clamp(int value, int minimum, int maximum)
+    {
+        if (maximum < minimum) return minimum;
+        return Math.Max(minimum, Math.Min(value, maximum));
+    }
+
+    private Rectangle BodyBounds()
+    {
+        if (pointerEdge == 0) return new Rectangle(0, 0, Width, Height - TailSize);
+        if (pointerEdge == 1) return new Rectangle(0, TailSize, Width, Height - TailSize);
+        if (pointerEdge == 2) return new Rectangle(TailSize, 0, Width - TailSize, Height);
+        return new Rectangle(0, 0, Width - TailSize, Height);
+    }
+
+    private void LayoutMessage()
+    {
+        Rectangle body = BodyBounds();
+        messageLabel.Bounds = new Rectangle(body.Left + 12, body.Top + 8,
+            Math.Max(1, body.Width - 24), Math.Max(1, body.Height - 16));
+    }
+
+    private void SetBubbleRegion()
+    {
+        using (GraphicsPath path = BubblePath())
+        {
+            Region previous = Region;
+            Region = new Region(path);
+            if (previous != null) previous.Dispose();
+        }
+    }
+
+    private GraphicsPath BubblePath()
+    {
+        GraphicsPath path = new GraphicsPath(FillMode.Winding);
+        Rectangle body = BodyBounds();
+        AddRoundedRectangle(path, body, 16);
+        Point[] tail;
+        if (pointerEdge == 0)
+            tail = new[] { new Point(Width / 2 - 10, body.Bottom - 1), new Point(Width / 2, Height - 1), new Point(Width / 2 + 10, body.Bottom - 1) };
+        else if (pointerEdge == 1)
+            tail = new[] { new Point(Width / 2 - 10, body.Top + 1), new Point(Width / 2, 0), new Point(Width / 2 + 10, body.Top + 1) };
+        else if (pointerEdge == 2)
+            tail = new[] { new Point(body.Left + 1, Height / 2 - 10), new Point(0, Height / 2), new Point(body.Left + 1, Height / 2 + 10) };
+        else
+            tail = new[] { new Point(body.Right - 1, Height / 2 - 10), new Point(Width - 1, Height / 2), new Point(body.Right - 1, Height / 2 + 10) };
+        path.AddPolygon(tail);
+        return path;
+    }
+
+    private static void AddRoundedRectangle(GraphicsPath path, Rectangle bounds, int radius)
+    {
+        int diameter = radius * 2;
+        path.AddArc(bounds.Left, bounds.Top, diameter, diameter, 180, 90);
+        path.AddArc(bounds.Right - diameter, bounds.Top, diameter, diameter, 270, 90);
+        path.AddArc(bounds.Right - diameter, bounds.Bottom - diameter, diameter, diameter, 0, 90);
+        path.AddArc(bounds.Left, bounds.Bottom - diameter, diameter, diameter, 90, 90);
+        path.CloseFigure();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using (GraphicsPath path = BubblePath())
+        using (SolidBrush fill = new SolidBrush(BackColor))
+        using (Pen border = new Pen(Color.FromArgb(204, 180, 143), 1.5f))
+        {
+            e.Graphics.FillPath(fill, path);
+            e.Graphics.DrawPath(border, path);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            if (messageLabel != null && messageLabel.Font != null) messageLabel.Font.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }
 

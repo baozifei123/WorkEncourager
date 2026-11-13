@@ -19,12 +19,29 @@ const embedded = [
   ['assets/character-design.md', 'character-design.md'],
   ['assets/whale-character.png', 'whale-character.png'],
   ['assets/whale-blink.png', 'whale-blink.png'],
+  ['assets/whale-tired.png', 'whale-tired.png'],
   ['assets/whale-wave.png', 'whale-wave.png'],
   ['assets/whale-celebrate.png', 'whale-celebrate.png'],
   ['assets/whale-working.png', 'whale-working.png'],
   ['assets/whale-sprint.png', 'whale-sprint.png'],
   ['assets/whale-fight.png', 'whale-fight.png'],
-  ['assets/whale-face.png', 'whale-face.png']
+  ['assets/whale-face.png', 'whale-face.png'],
+  ['assets/skins/warm-assistant/character.png', 'warm-assistant-character.png'],
+  ['assets/skins/warm-assistant/blink.png', 'warm-assistant-blink.png'],
+  ['assets/skins/warm-assistant/tired.png', 'warm-assistant-tired.png'],
+  ['assets/skins/warm-assistant/wave.png', 'warm-assistant-wave.png'],
+  ['assets/skins/warm-assistant/celebrate.png', 'warm-assistant-celebrate.png'],
+  ['assets/skins/warm-assistant/working.png', 'warm-assistant-working.png'],
+  ['assets/skins/warm-assistant/sprint.png', 'warm-assistant-sprint.png'],
+  ['assets/skins/warm-assistant/fight.png', 'warm-assistant-fight.png'],
+  ['assets/skins/armored-whale/character.png', 'armored-whale-character.png'],
+  ['assets/skins/armored-whale/blink.png', 'armored-whale-blink.png'],
+  ['assets/skins/armored-whale/tired.png', 'armored-whale-tired.png'],
+  ['assets/skins/armored-whale/wave.png', 'armored-whale-wave.png'],
+  ['assets/skins/armored-whale/celebrate.png', 'armored-whale-celebrate.png'],
+  ['assets/skins/armored-whale/working.png', 'armored-whale-working.png'],
+  ['assets/skins/armored-whale/sprint.png', 'armored-whale-sprint.png'],
+  ['assets/skins/armored-whale/fight.png', 'armored-whale-fight.png']
 ];
 
 function findCompiler() {

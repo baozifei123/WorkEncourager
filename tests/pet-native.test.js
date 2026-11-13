@@ -18,9 +18,11 @@ test('Windows pet handles artwork, tray visibility and native window actions', {
       '/out:' + executable, path.join(root, 'DesktopPet.cs'), path.join(__dirname, 'pet-native.cs')
     ], { encoding: 'utf8', timeout: 30000 });
     assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr);
-    const result = spawnSync(executable, [directory, path.join(root, 'assets', 'whale-character.png'), path.join(root, 'assets', 'whale-fight.png')], { encoding: 'utf8', timeout: 30000 });
+    const result = spawnSync(executable, [directory, path.join(root, 'assets')], { encoding: 'utf8', timeout: 30000 });
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.match(result.stdout, /selection, aspect ratio, transparency.*mini card controls, session events and click routing passed/);
+    assert.match(result.stdout, /Notification FIFO, temporary-file filtering, retry, fallback, and cleanup passed/);
+    assert.match(result.stdout, /Pet bubble timing, no-activate style, moving anchor, geometry, and non-overlap passed/);
     assert.match(result.stdout, /Tray visibility, restore, external window changes and exit routing passed/);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });

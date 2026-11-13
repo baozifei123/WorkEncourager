@@ -40,8 +40,14 @@ function runtime(files = Object.create(null)) {
       if (this.failWrites || !Object.hasOwn(files, from)) throw new Error('copy denied');
       files[to] = files[from];
     },
+    MoveFile(from, to) {
+      if (this.failWrites || !Object.hasOwn(files, from) || Object.hasOwn(files, to)) throw new Error('move failed');
+      files[to] = files[from];
+      delete files[from];
+    },
     CreateTextFile(name, overwrite) {
       if (!overwrite && Object.hasOwn(files, name)) throw new Error('file already exists');
+      files[name] = '';
       return { Write(value) { files[name] = value; }, Close() {} };
     },
     DeleteFile(name) { delete files[name]; },
@@ -97,8 +103,66 @@ function runtime(files = Object.create(null)) {
   };
 }
 
+function queuedNoticePaths(files, directory) {
+  return Object.keys(files).filter(file => file.indexOf(directory + '\\') === 0 && /\.notice$/i.test(file)).sort();
+}
+
 const settings = { salary: 8000, monthHours: 174, dayHours: 8, endTime: '18:00', maskByDefault: true, announce: true };
 function sampleDay(seconds = 3600) { return { activeSeconds: seconds, hourlyRate: 8000 / 174, dayHours: 8 }; }
+
+test('pet skin catalogue defaults, saves selections, migrates custom images and repairs unknown IDs', () => {
+  const keys = runtime().context.PET_SKINS;
+  assert.deepEqual(Object.keys(keys).sort(), ['armored-whale', 'custom', 'default', 'warm-assistant']);
+  const resolver = runtime().context;
+  assert.equal(resolver.bankPetSkin(null, false), 'default');
+  assert.equal(resolver.bankPetSkin({}, false), 'default');
+  assert.equal(resolver.bankPetSkin({}, true), 'custom', 'an old installation with a custom image keeps that appearance');
+  assert.equal(resolver.bankPetSkin({ petSkin: 'warm-assistant' }, false), 'warm-assistant');
+  assert.equal(resolver.bankPetSkin({ petSkin: 'custom' }, true), 'custom');
+  assert.equal(resolver.bankPetSkin({ petSkin: 'custom' }, false), 'default');
+  assert.equal(resolver.bankPetSkin({ petSkin: 'not-installed' }, false), 'default');
+
+  const oldLedger = JSON.stringify({ version: 1, settings: { ...settings }, days: {} });
+  const fresh = runtime(), freshApp = fresh.context;
+  const ledgerPath = freshApp.appPath('workbank.json');
+  fresh.files[ledgerPath] = oldLedger;
+  freshApp.loadBank();
+  assert.equal(freshApp.bank.settings.petSkin, undefined, 'the optional field is not required to read a legacy ledger');
+  freshApp.openSettings();
+  assert.equal(fresh.elements.inPetSkin.value, 'default');
+  fresh.elements.inPetSkin.value = 'warm-assistant';
+  freshApp.saveSettings();
+  assert.equal(freshApp.bank.settings.petSkin, 'warm-assistant');
+  assert.equal(JSON.parse(fresh.files[ledgerPath]).settings.petSkin, 'warm-assistant');
+  const restored = runtime(fresh.files), restoredApp = restored.context;
+  restoredApp.loadBank();
+  restoredApp.openSettings();
+  assert.equal(restored.elements.inPetSkin.value, 'warm-assistant', 'the chosen skin is restored after reload');
+
+  const legacy = runtime(), legacyApp = legacy.context;
+  const customPath = legacyApp.appPath('assets\\custom-character.png');
+  legacy.files[customPath] = 'existing user image bytes';
+  const legacyLedger = legacyApp.appPath('workbank.json');
+  legacy.files[legacyLedger] = oldLedger;
+  legacyApp.loadBank();
+  legacyApp.openSettings();
+  assert.equal(legacy.elements.inPetSkin.value, 'custom');
+  assert.equal(legacy.elements.customSkinOption.disabled, false);
+  legacyApp.saveSettings();
+  assert.equal(legacyApp.bank.settings.petSkin, 'custom');
+  legacy.elements.inPetSkin.value = 'armored-whale';
+  legacyApp.saveSettings();
+  assert.equal(legacyApp.bank.settings.petSkin, 'armored-whale');
+  assert.equal(legacy.files[customPath], 'existing user image bytes', 'selecting a built-in skin never changes the user file');
+  const customReload = runtime(legacy.files), customReloadApp = customReload.context;
+  customReloadApp.loadBank();
+  customReloadApp.openSettings();
+  assert.equal(customReload.elements.inPetSkin.value, 'armored-whale');
+
+  const invalid = resolver.parseBank(JSON.stringify({ version: 1, settings: { ...settings, petSkin: 'not-installed' }, days: {} }));
+  assert.ok(invalid, 'an unavailable skin must not invalidate the ledger');
+  assert.equal(invalid.settings.petSkin, 'default', 'unknown saved IDs are repaired to the safe default');
+});
 
 test('Unicode application directories decode to the correct local data path', () => {
   const { context: app } = runtime();
@@ -363,6 +427,108 @@ test('history month view includes daily bars and separate manual totals', () => 
   assert.doesNotMatch(elements.historyBody.innerHTML, /2024-02-10/);
 });
 
+test('week and month selection keep the chart and daily table on one navigable range', () => {
+  const { context: app, elements } = runtime();
+  app.bank.settings = { ...settings };
+  app.bank.days['2024-02-28'] = sampleDay(3600);
+  app.bank.days['2024-02-29'] = sampleDay(7200);
+  app.bank.days['2024-03-01'] = sampleDay(10800);
+  app.bank.days['2024-03-05'] = sampleDay(14400);
+  app.bank.days['2024-03-10'] = sampleDay(18000);
+  app.historyAnchorDate = '2024-02-29';
+  app.historySelectedMonth = '2024-02';
+  app.renderHistory();
+  elements.historyPeriod.value = 'week';
+  elements.historyPeriod.onchange();
+  assert.equal(app.historySelectedRange.start, '2024-02-26');
+  assert.equal(app.historySelectedRange.end, '2024-03-04');
+  assert.equal(elements.historyPeriodActive.innerText, '06:00:00');
+  assert.equal(elements.historyPeriodDays.innerText, '3 天');
+  assert.equal((elements.activityCalendar.innerHTML.match(/class='calendar-day/g) || []).length, 7);
+  assert.equal((elements.weekdayAverageChart.innerHTML.match(/class='weekday-row'/g) || []).length, 7);
+  assert.match(elements.activityCalendar.innerHTML, /2024-03-01/);
+  assert.match(elements.historyPeriodComparison.innerText, /暂无可比记录/);
+  assert.equal((elements.monthChart.innerHTML.match(/class='month-bar'/g) || []).length, 7);
+  assert.match(elements.historyMonth.innerText, /2024-02-26 – 2024-03-03/);
+  assert.match(elements.monthChart.innerHTML, /2024-02-29 活跃/);
+  assert.match(elements.monthChart.innerHTML, /2024-03-01 活跃/);
+  assert.match(elements.historyBody.innerHTML, /2024-02-29/);
+  assert.match(elements.historyBody.innerHTML, /2024-03-01/);
+
+  elements.btnNextMonth.onclick();
+  assert.equal(app.historySelectedRange.start, '2024-03-04');
+  assert.equal(app.historySelectedRange.end, '2024-03-11');
+  assert.equal(elements.historyPeriodActive.innerText, '09:00:00');
+  assert.equal(elements.historyPeriodDays.innerText, '2 天');
+  assert.equal((elements.activityCalendar.innerHTML.match(/class='calendar-day/g) || []).length, 7);
+  assert.equal((elements.weekdayAverageChart.innerHTML.match(/class='weekday-row'/g) || []).length, 7);
+  assert.equal((elements.monthChart.innerHTML.match(/class='month-bar'/g) || []).length, 7);
+  assert.match(elements.historyBody.innerHTML, /2024-03-10/);
+  assert.doesNotMatch(elements.historyBody.innerHTML, /2024-02-29/);
+
+  elements.historyPeriod.value = 'month';
+  elements.historyPeriod.onchange();
+  assert.equal(app.historySelectedRange.start, '2024-03-01');
+  assert.equal(app.historySelectedRange.end, '2024-04-01');
+  assert.equal(elements.historyPeriodActive.innerText, '12:00:00');
+  assert.equal(elements.historyPeriodDays.innerText, '3 天');
+  assert.equal((elements.activityCalendar.innerHTML.match(/class='calendar-day/g) || []).length, 31);
+  assert.equal((elements.weekdayAverageChart.innerHTML.match(/class='weekday-row'/g) || []).length, 7);
+  assert.equal((elements.monthChart.innerHTML.match(/class='month-bar'/g) || []).length, 31);
+  assert.match(elements.historyBody.innerHTML, /2024-03-05/);
+  assert.doesNotMatch(elements.historyBody.innerHTML, /2024-02-29/);
+  elements.btnPrevMonth.onclick();
+  assert.equal(app.historySelectedRange.start, '2024-02-01');
+  assert.equal(app.historySelectedRange.end, '2024-03-01');
+  assert.equal(elements.historyPeriodActive.innerText, '03:00:00');
+  assert.equal(elements.historyPeriodDays.innerText, '2 天');
+  assert.equal((elements.activityCalendar.innerHTML.match(/class='calendar-day/g) || []).length, 29);
+  assert.equal((elements.weekdayAverageChart.innerHTML.match(/class='weekday-row'/g) || []).length, 7);
+  assert.equal((elements.monthChart.innerHTML.match(/class='month-bar'/g) || []).length, 29);
+  assert.match(elements.historyBody.innerHTML, /2024-02-29/);
+  assert.doesNotMatch(elements.historyBody.innerHTML, /2024-03-05/);
+});
+
+test('period summaries compare saved totals, mask earnings, and label empty calendar states', () => {
+  const { context: app, elements } = runtime();
+  app.bank.settings = { ...settings };
+  app.bank.days['2024-01-20'] = { ...sampleDay(3600), hourlyRate: 30 };
+  app.bank.days['2024-02-20'] = { ...sampleDay(3600), hourlyRate: 40 };
+  app.bank.days['2024-02-28'] = { ...sampleDay(7200), hourlyRate: 50 };
+  app.bank.days['2024-02-29'] = { ...sampleDay(0), hourlyRate: 50 };
+  app.historySelectedMonth = '2024-02';
+  app.historyAnchorDate = '2024-02-29';
+  app.masked = true;
+  app.renderHistory();
+  assert.equal(elements.historyPeriodActive.innerText, '03:00:00');
+  assert.equal(elements.historyPeriodOvertime.innerText, '00:00:00');
+  assert.equal(elements.historyPeriodDays.innerText, '3 天');
+  assert.equal(elements.historyPeriodAmount.innerText, '¥ ****');
+  assert.match(elements.historyPeriodAmount.attributes['aria-label'], /\*\*\*\*/);
+  assert.match(elements.historyPeriodComparison.innerText, /较上一周期 2024-01/);
+  assert.match(elements.historyPeriodComparison.innerText, /¥ \*\*\*\* \/ ¥ \*\*\*\*/);
+  assert.match(elements.activityCalendar.innerHTML, /2024-02-27，无记录/);
+  assert.match(elements.activityCalendar.innerHTML, /2024-02-29，已记录，活跃工时 00:00:00/);
+  assert.match(elements.activityCalendar.innerHTML, /class='calendar-day zero-record/);
+  assert.match(elements.activityCalendar.innerHTML, /class='calendar-day activity-4/);
+  assert.match(elements.weekdayAverageChart.innerHTML, /周三，平均活跃工时 02:00:00，基于 1 天记录/);
+  assert.match(elements.weekdayAverageChart.innerHTML, /周四，平均活跃工时 00:00:00，基于 1 天记录/);
+
+  app.masked = false;
+  app.renderHistory();
+  assert.equal(elements.historyPeriodAmount.innerText, '¥ 140.00');
+  assert.match(elements.historyPeriodComparison.innerText, /¥ 140\.00 \/ ¥ 30\.00/);
+
+  app.historySelectedMonth = '2024-04';
+  app.historyAnchorDate = '2024-04-15';
+  app.renderHistory();
+  assert.match(elements.historyPeriodStatus.innerText, /本期暂无保存的活跃记录/);
+  assert.match(elements.historyPeriodComparison.innerText, /暂无可比记录/);
+  assert.match(elements.weekdayAverageChart.innerHTML, /所选周期暂无可统计的活跃记录/);
+  assert.equal((elements.activityCalendar.innerHTML.match(/class='calendar-day/g) || []).length, 30);
+  assert.match(elements.historyBody.innerHTML, /本期暂无记录/);
+});
+
 test('custom goal input reports invalid, duplicate and merged items live', () => {
   const env = runtime(), app = env.context;
   env.elements.inGoals.value = '咖啡=19\n无效\n早餐=19\n午饭=20\n电影=72';
@@ -502,12 +668,30 @@ test('hidden-panel reminders go to the pet without leaking salary or amounts', (
   const env = runtime(), app = env.context;
   app.petRunning = true;
   app.petPanelVisible = false;
-  app.petNoticePath = 'C:\\Temp\\notice';
+  app.petNoticeDirectory = 'C:\\Temp\\notice';
+  env.files[app.petNoticeDirectory + '\\__folder'] = '';
   app.masked = false;
   app.showToast('时薪参考 ¥ 45.98；仅活跃时间计入。');
-  assert.equal(env.files[app.petNoticePath], 'hour');
   app.showToast('本机记录保存失败');
-  assert.equal(env.files[app.petNoticePath], 'attention');
+  const notices = queuedNoticePaths(env.files, app.petNoticeDirectory);
+  assert.equal(notices.length, 2, 'later reminders must not overwrite queued notices');
+  assert.equal(env.files[notices[0]], 'hour');
+  assert.equal(env.files[notices[1]], 'attention');
+});
+
+test('pet notification queue commits multiple messages and ignores incomplete temporary files', () => {
+  const env = runtime(), app = env.context;
+  app.petNoticeDirectory = 'C:\\Temp\\atomic-notices';
+  env.files[app.petNoticeDirectory + '\\__folder'] = '';
+  const incomplete = app.petNoticeDirectory + '\\0000000000000000-interrupted.tmp';
+  env.files[incomplete] = 'goal|unfinished';
+
+  assert.equal(app.publishPetNotice('goal|first'), true);
+  assert.equal(app.publishPetNotice('attention'), true);
+  const notices = queuedNoticePaths(env.files, app.petNoticeDirectory);
+  assert.deepEqual(notices.map(file => env.files[file]), ['goal|first', 'attention']);
+  assert.equal(env.files[incomplete], 'goal|unfinished');
+  assert.equal(notices.some(file => /\\.tmp$/i.test(file)), false, 'only atomically renamed notice files are committed');
 });
 
 test('pet startup failure leaves the main application available', () => {
@@ -1412,9 +1596,12 @@ test('rest reminders use sampled active time, repeat at one interval, and reset 
   assert.equal(app.restReminderPending, true, 'the reminder stays pending until active time uses the snooze');
   app.petRunning = true;
   app.petPanelVisible = false;
-  app.petNoticePath = 'C:\\Temp\\rest-notice';
+  app.petNoticeDirectory = 'C:\\Temp\\rest-notice';
+  env.files[app.petNoticeDirectory + '\\__folder'] = '';
   app.showToast("Alt+R 或小鲸右键菜单可稍后提醒");
-  assert.equal(env.files[app.petNoticePath], 'rest', 'a hidden panel forwards the reminder to the pet');
+  const notices = queuedNoticePaths(env.files, app.petNoticeDirectory);
+  assert.equal(notices.length, 1, 'a hidden panel queues the reminder for the pet');
+  assert.equal(env.files[notices[0]], 'rest');
   app.handlePetEvent('rest-snooze');
   assert.equal(app.restReminderSnoozeSeconds, 900, 'the pet menu uses the same snooze action');
   app.bank.settings.restReminderMinutes = 0;
@@ -1527,6 +1714,7 @@ test('pet state carries panel visibility, mini progress and a masked tooltip', (
   app.petLastState = '';
   app.writePetState();
   const parts = env.files[app.petStatePath].split('|');
+  assert.equal(parts[parts.length - 1], 'skin=default', 'the pet state ends with a validated skin ID');
   assert.ok(['active', 'overtime', 'urgent'].includes(parts[0]));
   assert.equal(parts[2], '1');
   assert.equal(parts[3], '1');
@@ -1559,6 +1747,23 @@ test('pet state carries panel visibility, mini progress and a masked tooltip', (
   app.writePetState();
   assert.match(env.files[app.petStatePath], /¥ 45\.9770/);
 });
+
+test('pet skin choice is appended to the local state and updates on selection changes', () => {
+  const env = runtime(), app = env.context;
+  app.bank.settings = { ...settings, petSkin: 'warm-assistant' };
+  app.petRunning = true;
+  app.petStatePath = 'C:\\Temp\\state';
+  app.petLastState = '';
+  app.writePetState();
+  assert.equal(env.files[app.petStatePath].split('|').pop(), 'skin=warm-assistant');
+  app.bank.settings.petSkin = 'armored-whale';
+  app.cachedPetSkin = null;
+  app.petLastState = '';
+  app.writePetState();
+  assert.equal(env.files[app.petStatePath].split('|').pop(), 'skin=armored-whale');
+  assert.doesNotMatch(env.files[app.petStatePath], /salary|8000/i, 'skin updates do not expose ledger settings');
+});
+
 
 test('pet uses the first two hours of cumulative active overtime for its fighting pose', () => {
   const env = runtime(), app = env.context;
@@ -1624,18 +1829,22 @@ test('pet announces each goal once as earnings cross it', () => {
   app.bank.settings = { ...settings };
   app.tracking = true;
   app.petRunning = true;
-  app.petNoticePath = 'C:\\Temp\\goal.notice';
+  app.petPanelVisible = false;
+  app.petNoticeDirectory = 'C:\\Temp\\goal-notices';
+  env.files[app.petNoticeDirectory + '\\__folder'] = '';
   const today = app.bankDate(Date.now());
   app.bank.days[today] = sampleDay(460);
   app.render(Date.now());
-  assert.equal(env.files[app.petNoticePath], undefined, 'opening the app must not replay passed goals');
+  assert.equal(queuedNoticePaths(env.files, app.petNoticeDirectory).length, 0, 'opening the app must not replay passed goals');
   app.bank.days[today].activeSeconds = 480;
   app.render(Date.now());
-  assert.equal(env.files[app.petNoticePath], 'goal|一支好写的签字笔，赚到了 ✓');
-  delete env.files[app.petNoticePath];
+  let notices = queuedNoticePaths(env.files, app.petNoticeDirectory);
+  assert.equal(notices.length, 1);
+  assert.equal(env.files[notices[0]], 'goal|一支好写的签字笔，赚到了 ✓');
   app.bank.days[today].activeSeconds = 500;
   app.render(Date.now());
-  assert.equal(env.files[app.petNoticePath], undefined, 'the same goal must not announce twice in one day');
+  notices = queuedNoticePaths(env.files, app.petNoticeDirectory);
+  assert.equal(notices.length, 1, 'the same goal must not announce twice in one day');
 });
 
 test('goal announcements skip ahead to the highest newly reached target', () => {
@@ -1643,13 +1852,74 @@ test('goal announcements skip ahead to the highest newly reached target', () => 
   app.bank.settings = { ...settings };
   app.tracking = true;
   app.petRunning = true;
-  app.petNoticePath = 'C:\\Temp\\goal.notice';
+  app.petPanelVisible = false;
+  app.petNoticeDirectory = 'C:\\Temp\\goal-notices';
+  env.files[app.petNoticeDirectory + '\\__folder'] = '';
   const today = app.bankDate(Date.now());
   app.bank.days[today] = sampleDay(460);
   app.render(Date.now());
   app.bank.days[today].activeSeconds = 640;
   app.render(Date.now());
-  assert.equal(env.files[app.petNoticePath], 'goal|今天的地铁，赚到了 ✓');
+  const notices = queuedNoticePaths(env.files, app.petNoticeDirectory);
+  assert.equal(notices.length, 1);
+  assert.equal(env.files[notices[0]], 'goal|今天的地铁，赚到了 ✓');
+});
+
+test('goal announcements stay on the visible card when it is available', () => {
+  const amountSeconds = amount => amount / (8000 / 174) * 3600;
+  const visible = runtime(), card = visible.context;
+  card.bank.settings = { ...settings };
+  card.tracking = true;
+  card.petRunning = true;
+  card.petPanelVisible = true;
+  card.petNoticeDirectory = 'C:\\Temp\\visible-goal-notices';
+  visible.files[card.petNoticeDirectory + '\\__folder'] = '';
+  const today = card.bankDate(Date.now());
+  card.bank.days[today] = sampleDay(amountSeconds(18.5));
+  card.render(Date.now());
+  card.bank.days[today].activeSeconds = amountSeconds(19.5);
+  card.render(Date.now());
+  assert.equal(card.$id('toast').innerText, '一杯冰美式，赚到了 ✓');
+  assert.equal(card.$id('toast').className, 'toast');
+  assert.equal(queuedNoticePaths(visible.files, card.petNoticeDirectory).length, 0, 'a visible card should not duplicate the toast in the pet queue');
+
+  const unavailable = runtime(), fallback = unavailable.context;
+  fallback.bank.settings = { ...settings };
+  fallback.tracking = true;
+  fallback.petRunning = false;
+  fallback.petPanelVisible = true;
+  const fallbackToday = fallback.bankDate(Date.now());
+  fallback.bank.days[fallbackToday] = sampleDay(amountSeconds(18.5));
+  fallback.render(Date.now());
+  fallback.bank.days[fallbackToday].activeSeconds = amountSeconds(19.5);
+  fallback.render(Date.now());
+  assert.equal(fallback.$id('toast').innerText, '一杯冰美式，赚到了 ✓');
+  assert.equal(fallback.$id('toast').className, 'toast', 'the card remains the fallback when the pet is unavailable');
+});
+
+test('pet-only coffee and rent goals stay ordered with ordinary reminders', () => {
+  const amountSeconds = amount => amount / (8000 / 174) * 3600;
+  const env = runtime(), app = env.context;
+  app.bank.settings = { ...settings };
+  app.tracking = true;
+  app.petRunning = true;
+  app.petPanelVisible = false;
+  app.petNoticeDirectory = 'C:\\Temp\\pet-goal-notices';
+  env.files[app.petNoticeDirectory + '\\__folder'] = '';
+  const today = app.bankDate(Date.now());
+  app.bank.days[today] = sampleDay(amountSeconds(18.5));
+  app.render(Date.now());
+  app.bank.days[today].activeSeconds = amountSeconds(19.5);
+  app.render(Date.now());
+  app.showToast('又走过一个整点，活跃工时已记账。');
+  app.bank.days[today].activeSeconds = amountSeconds(134);
+  app.render(Date.now());
+  const notices = queuedNoticePaths(env.files, app.petNoticeDirectory);
+  assert.deepEqual(notices.map(file => env.files[file]), [
+    'goal|一杯冰美式，赚到了 ✓',
+    'hour',
+    'goal|半天房租，赚到了 ✓'
+  ], 'coffee and half-day rent crossings must retain their text and arrival order around an ordinary reminder');
 });
 
 test('the card hide button leaves only the pet on screen', () => {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -19,35 +20,8 @@ public static class PetNativeTests
     [STAThread]
     public static int Main(string[] args)
     {
-        string directory = args[0];
-        string fallback = Path.Combine(directory, "whale-character.png");
-        string custom = Path.Combine(directory, "custom-character.png");
-        File.Copy(args[1], fallback);
-        MethodInfo load = typeof(WorkBankPet).GetMethod("LoadPreferredFrame", BindingFlags.Static | BindingFlags.NonPublic);
-        if (load == null) throw new Exception("Missing frame loader");
-        using (Bitmap image = new Bitmap(100, 100, PixelFormat.Format32bppArgb))
-        {
-            using (Graphics graphics = Graphics.FromImage(image)) graphics.Clear(Color.Red);
-            image.Save(custom, ImageFormat.Png);
-        }
-        using (Bitmap frame = (Bitmap)load.Invoke(null, new object[] { directory, "whale-character.png" }))
-        {
-            if (frame.Size != new Size(180, 240)) throw new Exception("Unexpected frame size");
-            if (frame.GetPixel(90, 10).A != 0 || frame.GetPixel(90, 230).A != 0) throw new Exception("Square image must be letterboxed transparently");
-            Color center = frame.GetPixel(90, 120);
-            if (center.A != 255 || center.R < 240 || center.G > 10 || center.B > 10) throw new Exception("Custom image was not selected");
-        }
-        File.WriteAllText(custom, "not a PNG");
-        using (Bitmap frame = (Bitmap)load.Invoke(null, new object[] { directory, "whale-character.png" }))
-        {
-            if (frame.GetPixel(0, 0).A != 0 || frame.GetPixel(90, 120).A == 0) throw new Exception("Invalid custom image should fall back to the transparent built-in frame");
-        }
-        File.Copy(args[2], Path.Combine(directory, "whale-fight.png"));
-        using (Bitmap frame = (Bitmap)load.Invoke(null, new object[] { directory, "whale-fight.png" }))
-        {
-            if (frame.Size != new Size(180, 240) || frame.GetPixel(0, 0).A != 0 || frame.GetPixel(65, 130).A == 0)
-                throw new Exception("Fighting artwork should load with the normal transparent pet dimensions");
-        }
+        string directory = args[0], assets = args[1];
+        TestSkinFrames(directory, assets);
         Rectangle work = new Rectangle(0, 0, 1920, 1080);
         Rectangle pet = new Rectangle(1600, 800, 180, 240);
         Rectangle beside = MiniInfoForm.BoundsFor(pet, work, MiniInfoForm.CardWidth, MiniInfoForm.CardHeight, 8);
@@ -135,7 +109,8 @@ public static class PetNativeTests
         }
         if (WorkBankPet.SelectFrame("celebrate", false, 100) != "celebrate") throw new Exception("Sign-off should celebrate");
         if (WorkBankPet.SelectFrame("celebrate", true, 100) != "wave") throw new Exception("The open panel should take pose precedence");
-        if (WorkBankPet.SelectFrame("idle", false, 95) != "normal") throw new Exception("Idle should not show a working pose");
+        if (WorkBankPet.SelectFrame("idle", false, 95) != "tired") throw new Exception("Idle should show the tired pose");
+        if (WorkBankPet.SelectFrame("paused", false, 95) != "tired") throw new Exception("Paused should show the tired pose");
         if (WorkBankPet.SessionChangeCommand(7) != "session|locked" || WorkBankPet.SessionChangeCommand(8) != "session|unlocked" ||
             WorkBankPet.SessionChangeCommand(5) != null)
             throw new Exception("Only current-session lock and unlock events should be forwarded");
@@ -148,6 +123,8 @@ public static class PetNativeTests
             WorkBankPet.NoticeMessage("rest") != "已累计记录一段时间，喝水休息一下吧；右键菜单可稍后提醒。" ||
             WorkBankPet.NoticeMessage("attention") != "请打开工时卡片查看提示。")
             throw new Exception("Goal notices should pass through while legacy codes keep their messages");
+        TestNotificationQueue(directory);
+        TestPetNoticeBubble();
         DateTime watchdogNow = DateTime.UtcNow;
         if (WorkBankPet.AliveGrace(TimeSpan.FromSeconds(20)) != TimeSpan.FromSeconds(10))
             throw new Exception("A stalled pet timer must open a grace window");
@@ -162,10 +139,208 @@ public static class PetNativeTests
         TestProgressEffects();
         TestCardAtmospheres();
         TestDetailTextFit();
-        TestTray(directory, Path.GetDirectoryName(args[1]));
-        Console.WriteLine("Custom frame selection, aspect ratio, transparency, fallback, mini card controls, session events and click routing passed.");
+        TestTray(directory, assets);
+        Console.WriteLine("Pet skin selection, aspect ratio, transparency, same-skin fallback, mini card controls, session events and click routing passed.");
+        Console.WriteLine("Notification FIFO, temporary-file filtering, retry, fallback, and cleanup passed.");
+        Console.WriteLine("Pet bubble timing, no-activate style, moving anchor, geometry, and non-overlap passed.");
         Console.WriteLine("Tray visibility, restore, external window changes and exit routing passed.");
         return 0;
+    }
+
+    private static void TestNotificationQueue(string directory)
+    {
+        string queue = Path.Combine(directory, "notice-queue");
+        Directory.CreateDirectory(queue);
+        string first = Path.Combine(queue, "0000000000000001-first.notice");
+        string second = Path.Combine(queue, "0000000000000002-second.notice");
+        string incomplete = Path.Combine(queue, "0000000000000000-incomplete.tmp");
+        File.WriteAllText(first, "goal|first", Encoding.Unicode);
+        File.WriteAllText(second, "attention", Encoding.Unicode);
+        File.WriteAllText(incomplete, "goal|unfinished", Encoding.Unicode);
+        string[] pending = WorkBankPet.PendingNoticeFiles(queue);
+        if (pending.Length != 2 || pending[0] != first || pending[1] != second)
+            throw new Exception("The notice reader should ignore temporary files and preserve arrival order");
+
+        int retryCalls = 0;
+        bool shown = WorkBankPet.TryPresentNextNotice(queue, delegate(string message)
+        {
+            retryCalls++;
+            if (message != "first") throw new Exception("The earliest goal should be presented first");
+            return false;
+        }, delegate(string message) { return false; });
+        if (shown || !File.Exists(first) || retryCalls != 1)
+            throw new Exception("A notice should remain queued when neither presentation path succeeds");
+
+        int fallbackCalls = 0;
+        shown = WorkBankPet.TryPresentNextNotice(queue, delegate(string message)
+        {
+            throw new InvalidOperationException("Primary display unavailable");
+        }, delegate(string message)
+        {
+            fallbackCalls++;
+            return message == "first";
+        });
+        if (!shown || File.Exists(first) || fallbackCalls != 1)
+            throw new Exception("Fallback display should acknowledge and remove the earliest notice");
+
+        string nextMessage = "";
+        shown = WorkBankPet.TryPresentNextNotice(queue, delegate(string message)
+        {
+            nextMessage = message;
+            return true;
+        }, null);
+        if (!shown || nextMessage != "请打开工时卡片查看提示。" || File.Exists(second))
+            throw new Exception("Successful display should remove the next notice without skipping FIFO order");
+
+        WorkBankPet.DeleteNoticeDirectory(queue);
+        if (Directory.Exists(queue)) throw new Exception("The per-session notification directory should be cleaned up");
+    }
+
+    private static void TestPetNoticeBubble()
+    {
+        Rectangle work = new Rectangle(0, 0, 1920, 1080);
+        Rectangle pet = new Rectangle(1600, 800, 180, 240);
+        Rectangle above = PetNoticeBubble.BoundsFor(pet, work);
+        AssertBubbleGeometry(pet, work, above, "normal placement");
+        if (above.Bottom > pet.Top) throw new Exception("The bubble should sit above the pet when there is room");
+
+        Rectangle topEdgePet = new Rectangle(20, 5, 180, 240);
+        Rectangle below = PetNoticeBubble.BoundsFor(topEdgePet, work);
+        AssertBubbleGeometry(topEdgePet, work, below, "top edge placement");
+        if (below.Top < topEdgePet.Bottom) throw new Exception("At the top edge the bubble should move below the pet");
+
+        Rectangle bottomEdgePet = new Rectangle(1650, 820, 180, 240);
+        Rectangle bottomEdge = PetNoticeBubble.BoundsFor(bottomEdgePet, work);
+        AssertBubbleGeometry(bottomEdgePet, work, bottomEdge, "bottom edge placement");
+        if (bottomEdge.Bottom > bottomEdgePet.Top) throw new Exception("At the bottom edge the bubble should move above the pet");
+
+        Rectangle leftPet = new Rectangle(0, 400, 180, 240);
+        Rectangle leftBubble = PetNoticeBubble.BoundsFor(leftPet, work);
+        AssertBubbleGeometry(leftPet, work, leftBubble, "left edge placement");
+        Rectangle rightPet = new Rectangle(1740, 400, 180, 240);
+        Rectangle rightBubble = PetNoticeBubble.BoundsFor(rightPet, work);
+        AssertBubbleGeometry(rightPet, work, rightBubble, "right edge placement");
+
+        using (PetNoticeBubble bubble = new PetNoticeBubble())
+        {
+            PropertyInfo noActivate = typeof(PetNoticeBubble).GetProperty("ShowWithoutActivation", BindingFlags.Instance | BindingFlags.NonPublic);
+            PropertyInfo paramsProperty = typeof(PetNoticeBubble).GetProperty("CreateParams", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (noActivate == null || !(bool)noActivate.GetValue(bubble, null))
+                throw new Exception("The notice bubble must show without activating");
+            if (paramsProperty == null || ((((CreateParams)paramsProperty.GetValue(bubble, null)).ExStyle & 0x08000000) == 0))
+                throw new Exception("The native window style must include WS_EX_NOACTIVATE");
+
+            bubble.UpdatePetBounds(pet, work);
+            Rectangle firstBounds = bubble.Bounds;
+            DateTime shownAt = DateTime.UtcNow;
+            if (!bubble.ShowMessage("一天房租，赚到了 ✓", pet, work, shownAt))
+                throw new Exception("The pet bubble should display its readable message");
+            if (bubble.VisibleUntil < shownAt.AddMilliseconds(PetNoticeBubble.MinimumDisplayMilliseconds) ||
+                bubble.CanShowNext(shownAt.AddMilliseconds(PetNoticeBubble.MinimumDisplayMilliseconds - 1)))
+                throw new Exception("A notification must remain active for at least five seconds");
+
+            Rectangle movedPet = new Rectangle(900, 350, 180, 240);
+            bubble.UpdatePetBounds(movedPet, work);
+            if (bubble.Bounds == firstBounds || bubble.Bounds.IntersectsWith(movedPet))
+                throw new Exception("The visible bubble should follow the moved pet without overlap");
+            bubble.Hide();
+        }
+    }
+
+    private static void AssertBubbleGeometry(Rectangle pet, Rectangle work, Rectangle bubble, string label)
+    {
+        if (!work.Contains(bubble) || bubble.IntersectsWith(pet) ||
+            bubble.Width != PetNoticeBubble.BubbleWidth || bubble.Height != PetNoticeBubble.BubbleHeight)
+            throw new Exception("Invalid or overlapping bubble geometry for " + label);
+    }
+
+    private static void SaveSolidPng(string path, Color color)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        using (Bitmap image = new Bitmap(40, 40, PixelFormat.Format32bppArgb))
+        {
+            using (Graphics graphics = Graphics.FromImage(image)) graphics.Clear(color);
+            image.Save(path, ImageFormat.Png);
+        }
+    }
+
+    private static void CopyDefaultFrames(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        string[] files = { "whale-character.png", "whale-blink.png", "whale-tired.png", "whale-wave.png",
+            "whale-celebrate.png", "whale-working.png", "whale-sprint.png", "whale-fight.png" };
+        foreach (string file in files) File.Copy(Path.Combine(source, file), Path.Combine(destination, file), true);
+    }
+
+    private static void DisposeFrames(Bitmap[] frames)
+    {
+        if (frames == null) return;
+        foreach (Bitmap frame in frames) if (frame != null) frame.Dispose();
+    }
+
+    private static void TestSkinFrames(string directory, string assets)
+    {
+        string resolved;
+        Bitmap[] defaults = WorkBankPet.LoadSkinFrames(assets, "default", out resolved);
+        if (resolved != "default" || defaults.Length != 8) throw new Exception("The default skin must load its complete pose set");
+        foreach (Bitmap frame in defaults)
+            if (frame.Size != new Size(180, 240) || frame.GetPixel(0, 0).A != 0 || frame.GetPixel(90, 120).A == 0)
+                throw new Exception("Default pet frames must keep their transparent 180x240 bounds");
+        Color defaultCenter = defaults[0].GetPixel(90, 120);
+
+        string invalidId = WorkBankPet.SkinIdFromState("active|1|skin=not-installed", true);
+        if (invalidId != "default" || WorkBankPet.SkinIdFromState("active|1", false) != "default" ||
+            WorkBankPet.SkinIdFromState("active|1", true) != "custom" ||
+            WorkBankPet.SkinIdFromState("active|1|skin=warm-assistant", false) != "warm-assistant")
+            throw new Exception("Pet state must validate skin IDs and keep the legacy custom-image default");
+
+        string customDirectory = Path.Combine(directory, "custom-skin");
+        CopyDefaultFrames(assets, customDirectory);
+        string customPath = Path.Combine(customDirectory, "custom-character.png");
+        SaveSolidPng(customPath, Color.Red);
+        byte[] customBefore = File.ReadAllBytes(customPath);
+        Bitmap[] customFrames = WorkBankPet.LoadSkinFrames(customDirectory, "custom", out resolved);
+        if (resolved != "custom") throw new Exception("An explicitly selected custom image must load as the static skin");
+        foreach (Bitmap frame in customFrames)
+            if (frame.GetPixel(90, 120).ToArgb() != Color.Red.ToArgb())
+                throw new Exception("The custom image must remain static across every pet pose");
+        if (!StructuralComparisons.StructuralEqualityComparer.Equals(customBefore, File.ReadAllBytes(customPath)))
+            throw new Exception("Loading a custom image must not modify the user's file");
+        DisposeFrames(customFrames);
+
+        Bitmap[] chosenDefault = WorkBankPet.LoadSkinFrames(customDirectory, "default", out resolved);
+        if (resolved != "default" || chosenDefault[0].GetPixel(90, 120).ToArgb() != defaultCenter.ToArgb())
+            throw new Exception("A custom file must not override an explicitly selected built-in skin");
+        DisposeFrames(chosenDefault);
+
+        string warm = Path.Combine(directory, "same-skin", "skins", "warm-assistant");
+        SaveSolidPng(Path.Combine(warm, "character.png"), Color.Red);
+        SaveSolidPng(Path.Combine(warm, "blink.png"), Color.Lime);
+        Bitmap[] warmFrames = WorkBankPet.LoadSkinFrames(Path.Combine(directory, "same-skin"), "warm-assistant", out resolved);
+        if (resolved != "warm-assistant" || warmFrames[0].GetPixel(90, 120).ToArgb() != Color.Red.ToArgb() ||
+            warmFrames[1].GetPixel(90, 120).ToArgb() != Color.Lime.ToArgb() ||
+            warmFrames[3].GetPixel(90, 120).ToArgb() != Color.Red.ToArgb())
+            throw new Exception("A missing pose must use its own skin's idle frame, never mix another skin");
+        DisposeFrames(warmFrames);
+
+        string damaged = Path.Combine(directory, "damaged-skin");
+        CopyDefaultFrames(assets, damaged);
+        string damagedIdle = Path.Combine(damaged, "skins", "armored-whale", "character.png");
+        Directory.CreateDirectory(Path.GetDirectoryName(damagedIdle));
+        File.WriteAllText(damagedIdle, "not a PNG");
+        Bitmap[] damagedFrames = WorkBankPet.LoadSkinFrames(damaged, "armored-whale", out resolved);
+        if (resolved != "default" || damagedFrames[0].GetPixel(90, 120).ToArgb() != defaultCenter.ToArgb())
+            throw new Exception("An unreadable skin must fall back to the complete default whale skin");
+        DisposeFrames(damagedFrames);
+
+        string invalidCustom = Path.Combine(directory, "invalid-custom");
+        CopyDefaultFrames(assets, invalidCustom);
+        File.WriteAllText(Path.Combine(invalidCustom, "custom-character.png"), "not a PNG");
+        Bitmap[] invalidCustomFrames = WorkBankPet.LoadSkinFrames(invalidCustom, "custom", out resolved);
+        if (resolved != "default" || invalidCustomFrames[0].GetPixel(90, 120).ToArgb() != defaultCenter.ToArgb())
+            throw new Exception("An unreadable custom image must fall back to the default whale skin");
+        DisposeFrames(invalidCustomFrames);
+        DisposeFrames(defaults);
     }
 
     private static void TestProgressEffects()
@@ -367,15 +542,36 @@ public static class PetNativeTests
         found.Invoke(pet, arguments);
     }
 
+    private static void AssertLoadedSkin(WorkBankPet pet, string imageDirectory, string skinId)
+    {
+        FieldInfo selected = typeof(WorkBankPet).GetField("currentSkinId", BindingFlags.Instance | BindingFlags.NonPublic);
+        FieldInfo normal = typeof(WorkBankPet).GetField("normalFrame", BindingFlags.Instance | BindingFlags.NonPublic);
+        if (selected == null || normal == null || (string)selected.GetValue(pet) != skinId)
+            throw new Exception("The pet did not apply the selected skin: " + skinId);
+        string resolved;
+        Bitmap[] expected = WorkBankPet.LoadSkinFrames(imageDirectory, skinId, out resolved);
+        Bitmap actual = (Bitmap)normal.GetValue(pet);
+        if (resolved != skinId || actual.GetPixel(90, 120).ToArgb() != expected[0].GetPixel(90, 120).ToArgb())
+            throw new Exception("The live pet frame does not belong to the selected skin: " + skinId);
+        DisposeFrames(expected);
+    }
+
     private static void TestTray(string directory, string assets)
     {
         string images = Path.Combine(directory, "tray-images");
         string events = Path.Combine(directory, "events");
         Directory.CreateDirectory(images);
         Directory.CreateDirectory(events);
-        string[] names = { "whale-character.png", "whale-blink.png", "whale-wave.png", "whale-celebrate.png",
+        string[] names = { "whale-character.png", "whale-blink.png", "whale-tired.png", "whale-wave.png", "whale-celebrate.png",
             "whale-working.png", "whale-sprint.png", "whale-fight.png", "whale-face.png" };
         foreach (string name in names) File.Copy(Path.Combine(assets, name), Path.Combine(images, name));
+        foreach (string skin in new string[] { "warm-assistant", "armored-whale" })
+        {
+            string skinDirectory = Path.Combine(images, "skins", skin);
+            Directory.CreateDirectory(skinDirectory);
+            foreach (string pose in new string[] { "character", "blink", "tired", "wave", "celebrate", "working", "sprint", "fight" })
+                File.Copy(Path.Combine(assets, "skins", skin, pose + ".png"), Path.Combine(skinDirectory, pose + ".png"));
+        }
         string alive = Path.Combine(directory, "tray.alive"), state = Path.Combine(directory, "tray.state");
         string beat = Path.Combine(directory, "tray.beat"), ready = Path.Combine(directory, "tray.ready");
         string control = Path.Combine(directory, "tray.control"), notice = Path.Combine(directory, "tray.notice");
@@ -398,6 +594,24 @@ public static class PetNativeTests
                 ContextMenuStrip menu = tray.ContextMenuStrip;
                 if (!tray.Visible || tray.Icon == null || menu.Items.Count != 2) throw new Exception("The pet must provide a tray icon and menu");
                 if (!IsWindowVisible(parent.Handle)) throw new Exception("The panel must stay visible until the pet is ready to receive commands");
+
+                string customPath = Path.Combine(images, "custom-character.png");
+                SaveSolidPng(customPath, Color.Red);
+                byte[] customBefore = File.ReadAllBytes(customPath);
+                File.WriteAllText(state, "paused|1|0|1|0|deep|0|¥ ****||always|off|0|custom tip|skin=custom");
+                Invoke(pet, "ReadState");
+                AssertLoadedSkin(pet, images, "custom");
+                if ((string)typeof(WorkBankPet).GetField("currentTip", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pet) != "custom tip")
+                    throw new Exception("The skin marker must not leak into the pet tooltip");
+                File.WriteAllText(state, "paused|1|0|1|0|deep|0|¥ ****||always|off|0|warm tip|skin=warm-assistant");
+                Invoke(pet, "ReadState");
+                AssertLoadedSkin(pet, images, "warm-assistant");
+                File.WriteAllText(state, "paused|1|0|1|0|deep|0|¥ ****||always|off|0|fallback tip|skin=unknown");
+                Invoke(pet, "ReadState");
+                AssertLoadedSkin(pet, images, "default");
+                if (!StructuralComparisons.StructuralEqualityComparer.Equals(customBefore, File.ReadAllBytes(customPath)))
+                    throw new Exception("Switching to a built-in skin must leave the custom image unchanged");
+                File.Delete(state);
 
                 Invoke(pet, "TogglePanel");
                 AssertEvent(events, "hide");

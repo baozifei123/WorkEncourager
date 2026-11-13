@@ -28,12 +28,29 @@ internal static class Launcher
         { "character-design.md", @"assets\character-design.md" },
         { "whale-character.png", @"assets\whale-character.png" },
         { "whale-blink.png", @"assets\whale-blink.png" },
+        { "whale-tired.png", @"assets\whale-tired.png" },
         { "whale-wave.png", @"assets\whale-wave.png" },
         { "whale-celebrate.png", @"assets\whale-celebrate.png" },
         { "whale-working.png", @"assets\whale-working.png" },
         { "whale-sprint.png", @"assets\whale-sprint.png" },
         { "whale-fight.png", @"assets\whale-fight.png" },
-        { "whale-face.png", @"assets\whale-face.png" }
+        { "whale-face.png", @"assets\whale-face.png" },
+        { "warm-assistant-character.png", @"assets\skins\warm-assistant\character.png" },
+        { "warm-assistant-blink.png", @"assets\skins\warm-assistant\blink.png" },
+        { "warm-assistant-tired.png", @"assets\skins\warm-assistant\tired.png" },
+        { "warm-assistant-wave.png", @"assets\skins\warm-assistant\wave.png" },
+        { "warm-assistant-celebrate.png", @"assets\skins\warm-assistant\celebrate.png" },
+        { "warm-assistant-working.png", @"assets\skins\warm-assistant\working.png" },
+        { "warm-assistant-sprint.png", @"assets\skins\warm-assistant\sprint.png" },
+        { "warm-assistant-fight.png", @"assets\skins\warm-assistant\fight.png" },
+        { "armored-whale-character.png", @"assets\skins\armored-whale\character.png" },
+        { "armored-whale-blink.png", @"assets\skins\armored-whale\blink.png" },
+        { "armored-whale-tired.png", @"assets\skins\armored-whale\tired.png" },
+        { "armored-whale-wave.png", @"assets\skins\armored-whale\wave.png" },
+        { "armored-whale-celebrate.png", @"assets\skins\armored-whale\celebrate.png" },
+        { "armored-whale-working.png", @"assets\skins\armored-whale\working.png" },
+        { "armored-whale-sprint.png", @"assets\skins\armored-whale\sprint.png" },
+        { "armored-whale-fight.png", @"assets\skins\armored-whale\fight.png" }
     };
 
     private delegate bool EnumWindowsProc(IntPtr window, IntPtr extra);
