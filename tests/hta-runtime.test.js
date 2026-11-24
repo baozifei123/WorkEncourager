@@ -753,6 +753,79 @@ test('the panel detects its own long tick gap and marks the pet check as stalled
   assert.equal(seen, false);
 });
 
+test('transient beat read glitches and brief alive write errors do not disconnect the pet', () => {
+  const env = runtime(), app = env.context;
+  app.bank.settings = { ...settings };
+  app.tracking = true;
+  app.startPet();
+  env.files[app.petReadyPath] = 'ready|12345';
+  app.petTick();
+  const now = Date.now();
+  app.petStarted = now - 20000;
+  env.files[app.petBeatPath] = String(now);
+  app.petTick();
+  assert.equal(app.petRunning, true);
+
+  /* Simulate a sharing violation (empty read) and a partial write on .beat while last valid beat is fresh. */
+  env.files[app.petBeatPath] = '';
+  app.petTick();
+  assert.equal(app.petRunning, true, 'a single empty heartbeat read must not kill the pet');
+  env.files[app.petBeatPath] = '1763';
+  app.petTick();
+  assert.equal(app.petRunning, true, 'a partial heartbeat read must not kill the pet');
+
+  /* Simulate a single transient .alive write failure; the pet must stay connected and retry. */
+  const originalWritePath = app.writePath;
+  let aliveAttempts = 0;
+  app.writePath = (path, value, unicode) => {
+    if (path === app.petAlivePath) {
+      aliveAttempts++;
+      return false;
+    }
+    return originalWritePath(path, value, unicode);
+  };
+  app.petLastHeartbeat = now - 6000;
+  app.petLastAliveWritten = now - 6000;
+  app.petTick();
+  assert.equal(aliveAttempts, 1);
+  assert.equal(app.petRunning, true, 'a single transient .alive write failure must retry instead of failing');
+
+  /* Sustained .alive write failure past PET_BEAT_TIMEOUT still disconnects cleanly. */
+  app.petLastHeartbeat = now - 6000;
+  app.petLastAliveWritten = now - 40000;
+  app.petTick();
+  assert.equal(app.petRunning, false, 'sustained .alive write failures must eventually recover the panel');
+  assert.equal(app.tracking, true);
+});
+
+test('clock rollback and skipped ticks preserve pet stall protection', () => {
+  const env = runtime(), app = env.context;
+  app.bank.settings = { ...settings };
+  app.startPet();
+  env.files[app.petReadyPath] = 'ready|12345';
+  app.petTick();
+  const now = Date.now();
+  app.petStarted = now - 20000;
+  env.files[app.petBeatPath] = String(now + 10000);
+  app.petTick();
+  assert.equal(app.petRunning, true, 'a brief future-dated beat after clock rollback must not immediately kill the pet');
+
+  /* A long tick gap observed during tick(true) must carry forward to the next petTick. */
+  let seen = null;
+  app.petTick = value => { seen = value; };
+  app.lastAppTick = Date.now() - 20000;
+  app.tick(true);
+  assert.equal(seen, null);
+  app.tick(false);
+  assert.equal(seen, true, 'stall detected during tick(true) must not be lost');
+
+  /* A backward clock jump must also trigger stall grace. */
+  seen = null;
+  app.lastAppTick = Date.now() + 10000;
+  app.tick(false);
+  assert.equal(seen, true, 'a backward system clock jump must open pet stall grace');
+});
+
 test('pet position and topmost preference are validated and persisted', () => {
   const env = runtime(), app = env.context;
   app.bank.settings = { ...settings };
@@ -1962,3 +2035,102 @@ test('first run keeps the settings panel visible after the pet starts', () => {
   assert.equal(app.petRunning, true);
   assert.equal(env.files[app.petControlPath], 'show');
 });
+
+test('HTA avoids continuous IE11 software-rendered CSS keyframes and SVG blur filters', () => {
+  assert.doesNotMatch(source, /<feGaussianBlur/i, 'CPU-heavy SVG Gaussian blur filters must not be used in mshta');
+  const styleBlock = source.match(/<style>([\s\S]*?)<\/style>/)[1];
+  const animRules = [...styleBlock.matchAll(/([^{}]*)\{([^{}]*\banimation\s*:[^;{}]+;[^{}]*)\}/g)];
+  assert.ok(animRules.length >= 2, 'motion-off and panel-hidden override rules remain present');
+  for (const [, selector, body] of animRules) {
+    assert.match(body, /\banimation\s*:\s*none\b/, `selector "${selector.trim()}" must not run continuous CSS animations in IE11 WARP`);
+  }
+  assert.match(styleBlock, /\.panel-hidden \.energy[^\{]*\{[^}]*animation:\s*none\s*!important/);
+});
+
+test('collapsed panel skips DOM renders while still dispatching goals and throttling burn edges', () => {
+  const env = runtime(), app = env.context;
+  let bodyClassWrites = 0;
+  let bodyClassValue = '';
+  Object.defineProperty(app.document.body, 'className', {
+    get() { return bodyClassValue; },
+    set(value) { bodyClassWrites++; bodyClassValue = value; },
+    configurable: true
+  });
+
+  app.bank.settings = { ...settings, motion: true };
+  app.tracking = true;
+  app.monitorReady = true;
+  app.monitorIdle = false;
+  app.petRunning = true;
+  app.petPanelVisible = true;
+  app.petControlPath = 'C:\\Temp\\control';
+  app.petNoticeDirectory = 'C:\\Temp\\hidden-goals';
+  env.files[app.petNoticeDirectory + '\\__folder'] = '';
+
+  const today = app.bankDate(Date.now());
+  app.bank.days[today] = sampleDay(9 * 3600);
+  const t0 = Date.now();
+  app.render(t0);
+  const writesAfterFirst = bodyClassWrites;
+  app.render(t0 + 250);
+  assert.equal(bodyClassWrites, writesAfterFirst, 'unchanged body.className must not be rewritten on every render');
+
+  // Overtime burn edges throttle to BURN_EDGE_INTERVAL and stop when paused
+  const firstTopPath = env.elements.burnEdgeTop.attributes.d;
+  assert.ok(firstTopPath, 'overtime draws initial lightning path');
+  assert.equal(env.elements.burnEdgeTopGlow.attributes.d, firstTopPath, 'dual-stroke glow stays in sync');
+  let dWrites = 0;
+  const origSetAttr = env.elements.burnEdgeTop.setAttribute.bind(env.elements.burnEdgeTop);
+  env.elements.burnEdgeTop.setAttribute = (name, value) => { if (name === 'd') dWrites++; origSetAttr(name, value); };
+  app.updateBurnEdges('overtime', false, t0 + 250);
+  assert.equal(dWrites, 0, 'burn edges must not regenerate faster than BURN_EDGE_INTERVAL');
+  app.updateBurnEdges('overtime', true, t0 + 5000);
+  assert.equal(dWrites, 0, 'burn edges must not regenerate while paused');
+  app.updateBurnEdges('overtime', false, t0 + 5000);
+  assert.equal(dWrites, 1, 'burn edges update once after BURN_EDGE_INTERVAL while actively burning');
+
+  // Collapse panel: body gets panel-hidden, tick skips render() yet still delivers goal notices
+  app.bank.days[today] = sampleDay(460);
+  app.render(t0 + 6000);
+  app.handlePetEvent('hide');
+  assert.match(app.document.body.className, /\bpanel-hidden\b/);
+  let renderCalls = 0;
+  const origRender = app.render;
+  app.render = now => { renderCalls++; return origRender(now); };
+  app.lastTick = Date.now() - 1000;
+  app.previousInput = app.lastTick;
+  app.readSample = now => ({ input: now, idle: 0 });
+  app.bank.days[today].activeSeconds = 478;
+  app.tick(true);
+  assert.equal(renderCalls, 0, 'tick must skip full DOM render while panel is collapsed to the pet');
+  const notices = queuedNoticePaths(env.files, app.petNoticeDirectory);
+  assert.equal(notices.length, 1, 'goal notifications still fire while panel is collapsed');
+  assert.equal(env.files[notices[0]], 'goal|一支好写的签字笔，赚到了 ✓');
+
+  // Showing the panel removes panel-hidden and renders immediately
+  app.handlePetEvent('show');
+  assert.doesNotMatch(app.document.body.className, /\bpanel-hidden\b/);
+  assert.equal(renderCalls, 1);
+});
+
+test('ActiveX FileSystemObject and WScript.Shell are reused as singletons across ticks', () => {
+  const env = runtime(), app = env.context;
+  let fsoCreations = 0, shellCreations = 0;
+  const origActiveX = app.ActiveXObject;
+  app.ActiveXObject = function (name) {
+    if (name === 'Scripting.FileSystemObject') fsoCreations++;
+    if (name === 'WScript.Shell') shellCreations++;
+    return origActiveX(name);
+  };
+  app.bank.settings = { ...settings };
+  app.startPet();
+  env.files[app.petReadyPath] = 'ready|12345';
+  env.files[app.petBeatPath] = String(Date.now());
+  for (let i = 0; i < 10; i++) {
+    app.petTick();
+    app.readPath(app.petBeatPath, false);
+  }
+  assert.equal(fsoCreations, 1, 'FileSystemObject should be created once and reused');
+  assert.equal(shellCreations, 1, 'WScript.Shell should be created once and reused');
+});
+

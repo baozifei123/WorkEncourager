@@ -34,6 +34,8 @@ public sealed class WorkBankPet : Form
     private const double AliveTimeoutSeconds = 60;
     private const double StallGapSeconds = 5;
     private const double StallGraceSeconds = 10;
+    private const int AliveMissingLimit = 5;
+    private const uint MOVEFILE_REPLACE_EXISTING = 0x1;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOACTIVATE = 0x0010;
@@ -67,6 +69,8 @@ public sealed class WorkBankPet : Form
     private static extern IntPtr GetForegroundWindow();
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentProcessId();
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool MoveFileEx(string existingFileName, string newFileName, uint flags);
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [DllImport("kernel32.dll")]
@@ -173,6 +177,7 @@ public sealed class WorkBankPet : Form
     private DateTime lastHeartbeat = DateTime.MinValue;
     private DateTime lastTickAt = DateTime.MinValue;
     private DateTime aliveGraceUntil = DateTime.MinValue;
+    private int aliveMissingTicks;
     private DateTime pendingShow = DateTime.MinValue;
     private DateTime noticeVisibleUntil = DateTime.MinValue;
     private DateTime lastTopMostCheck = DateTime.MinValue;
@@ -453,8 +458,7 @@ public sealed class WorkBankPet : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        DrawFrame(normalFrame);
-        shownFrame = "normal";
+        if (DrawFrame(normalFrame)) shownFrame = "normal";
         WriteFile(readyPath, "ready|" + parentWindow.ToInt64().ToString(CultureInfo.InvariantCulture));
         WriteHeartbeat();
         WritePosition(true);
@@ -506,14 +510,15 @@ public sealed class WorkBankPet : Form
         if (GetForegroundWindow() != window) FlashWindow(window, true);
     }
 
-    private void DrawFrame(Bitmap frame)
+    private bool DrawFrame(Bitmap frame)
     {
         IntPtr screen = GetDC(IntPtr.Zero);
-        IntPtr memory = CreateCompatibleDC(screen);
+        IntPtr memory = screen != IntPtr.Zero ? CreateCompatibleDC(screen) : IntPtr.Zero;
         IntPtr bitmap = IntPtr.Zero;
         IntPtr previous = IntPtr.Zero;
         try
         {
+            if (screen == IntPtr.Zero || memory == IntPtr.Zero) return false;
             bitmap = frame.GetHbitmap(Color.FromArgb(0));
             previous = SelectObject(memory, bitmap);
             NativePoint destination = new NativePoint(Left, Top);
@@ -522,9 +527,10 @@ public sealed class WorkBankPet : Form
             BlendFunction blend = new BlendFunction();
             blend.Alpha = 255;
             blend.Format = AC_SRC_ALPHA;
-            if (!UpdateLayeredWindow(Handle, screen, ref destination, ref size, memory, ref source, 0, ref blend, ULW_ALPHA))
-                throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            return UpdateLayeredWindow(Handle, screen, ref destination, ref size, memory, ref source, 0, ref blend, ULW_ALPHA);
         }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+        catch (ExternalException) { return false; }
         finally
         {
             if (previous != IntPtr.Zero) SelectObject(memory, previous);
@@ -541,13 +547,21 @@ public sealed class WorkBankPet : Form
         lastTickAt = now;
         TimeSpan grace = AliveGrace(sinceLastTick);
         if (grace > TimeSpan.Zero) aliveGraceUntil = now + grace;
-        if (!IsWindow(parentWindow) || !File.Exists(alivePath)) { Close(); return; }
+        if (!IsWindow(parentWindow)) { Close(); return; }
+        if (!File.Exists(alivePath))
+        {
+            aliveMissingTicks++;
+            if (ShouldCloseForMissingAlive(aliveMissingTicks)) { Close(); return; }
+            return;
+        }
+        aliveMissingTicks = 0;
         try
         {
             /* 心跳过期时先确认主窗口是否还响应；模态对话框期间窗口仍在处理消息，不应误杀桌宠。 */
-            if (HeartbeatExpired(now, File.GetLastWriteTimeUtc(alivePath), aliveGraceUntil) && !ParentResponsive())
+            DateTime aliveWriteUtc = File.GetLastWriteTimeUtc(alivePath);
+            if (aliveWriteUtc.Year > 1601 && HeartbeatExpired(now, aliveWriteUtc, aliveGraceUntil) && !ParentResponsive())
             { Close(); return; }
-            if ((DateTime.UtcNow - lastHeartbeat).TotalMilliseconds >= 1000) WriteHeartbeat();
+            if (now < lastHeartbeat || (now - lastHeartbeat).TotalMilliseconds >= 1000) WriteHeartbeat();
             ReadState();
             SynchronizeParentVisibility();
             if (File.Exists(controlPath))
@@ -617,14 +631,15 @@ public sealed class WorkBankPet : Form
                     (wanted == "fight" ? fightFrame : (wanted == "fight-raised" ? fightRaisedFrame :
                     (wanted == "wave" ? waveFrame : (wanted == "working" ? workingFrame :
                     (wanted == "sprint" ? sprintFrame : (wanted == "blink" ? blinkFrame : normalFrame))))));
-                DrawFrame(frame);
-                shownFrame = wanted;
+                if (DrawFrame(frame)) shownFrame = wanted;
             }
             UpdateMini();
             EnsureOnTop();
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        catch (System.ComponentModel.Win32Exception) { }
+        catch (ExternalException) { }
     }
 
     internal void EnsureOnTop()
@@ -632,7 +647,7 @@ public sealed class WorkBankPet : Form
         if (!TopMost || !Visible) return;
         DateTime now = DateTime.UtcNow;
         if (now < topMostPausedUntil) return;
-        if ((now - lastTopMostCheck).TotalMilliseconds < 1000) return;
+        if (now >= lastTopMostCheck && (now - lastTopMostCheck).TotalMilliseconds < 1000) return;
         lastTopMostCheck = now;
         IntPtr foreground = GetForegroundWindow();
         if (foreground != IntPtr.Zero)
@@ -647,10 +662,17 @@ public sealed class WorkBankPet : Form
     }
 
     /* 桌宠定时器每 200ms 一次。心跳文件超过 60 秒没更新才考虑退出；
-       若自身定时器刚停摆过（系统卡顿），先给主窗口 10 秒恢复时间。 */
+       若自身定时器刚停摆过（系统卡顿或时钟回拨），先给主窗口 10 秒恢复时间。 */
     public static TimeSpan AliveGrace(TimeSpan sinceLastTick)
     {
-        return sinceLastTick.TotalSeconds > StallGapSeconds ? TimeSpan.FromSeconds(StallGraceSeconds) : TimeSpan.Zero;
+        return sinceLastTick.TotalSeconds > StallGapSeconds || sinceLastTick.TotalSeconds < -1
+            ? TimeSpan.FromSeconds(StallGraceSeconds)
+            : TimeSpan.Zero;
+    }
+
+    public static bool ShouldCloseForMissingAlive(int consecutiveMissingTicks)
+    {
+        return consecutiveMissingTicks >= AliveMissingLimit;
     }
 
     public static bool HeartbeatExpired(DateTime nowUtc, DateTime aliveWriteUtc, DateTime graceUntilUtc)
@@ -763,20 +785,14 @@ public sealed class WorkBankPet : Form
         string value = Left + "|" + Top + "|" + Width + "|" + Height + "|" +
             work.Left + "|" + work.Top + "|" + work.Right + "|" + work.Bottom;
         if (!force && value == lastBounds) return;
-        try
-        {
-            File.WriteAllText(positionPath, value, Encoding.ASCII);
-            lastBounds = value;
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
+        if (WriteFileAtomic(positionPath, value)) lastBounds = value;
     }
 
     private void WriteHeartbeat()
     {
         long timestamp = (DateTime.UtcNow.Ticks - 621355968000000000L) / TimeSpan.TicksPerMillisecond;
-        WriteFile(beatPath, timestamp.ToString(CultureInfo.InvariantCulture));
-        lastHeartbeat = DateTime.UtcNow;
+        if (WriteFileAtomic(beatPath, timestamp.ToString(CultureInfo.InvariantCulture)))
+            lastHeartbeat = DateTime.UtcNow;
     }
 
     private static string JoinTip(string[] values, int start)
@@ -1037,9 +1053,25 @@ public sealed class WorkBankPet : Form
         base.Dispose(disposing);
     }
 
+    public static bool WriteFileAtomic(string path, string value)
+    {
+        if (String.IsNullOrEmpty(path)) return false;
+        string temp = path + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, value, Encoding.ASCII);
+            if (MoveFileEx(temp, path, MOVEFILE_REPLACE_EXISTING)) return true;
+            DeleteFile(temp);
+            return false;
+        }
+        catch (IOException) { DeleteFile(temp); return false; }
+        catch (UnauthorizedAccessException) { DeleteFile(temp); return false; }
+    }
+
     private static void WriteFile(string path, string value)
     {
-        File.WriteAllText(path, value, Encoding.ASCII);
+        if (!WriteFileAtomic(path, value))
+            File.WriteAllText(path, value, Encoding.ASCII);
     }
 
     private static void DeleteFile(string path)
@@ -1073,9 +1105,12 @@ public sealed class WorkBankPet : Form
             DeleteFile(alive);
             DeleteFile(state);
             DeleteFile(beat);
+            DeleteFile(beat + ".tmp");
+            DeleteFile(ready + ".tmp");
             DeleteFile(control);
             DeleteNoticeDirectory(notices);
             DeleteFile(positions);
+            DeleteFile(positions + ".tmp");
             try { if (Directory.Exists(events)) Directory.Delete(events, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
     }
@@ -1717,11 +1752,12 @@ public sealed class MiniInfoForm : Form
             }
 
             IntPtr screen = GetDC(IntPtr.Zero);
-            IntPtr memory = CreateCompatibleDC(screen);
+            IntPtr memory = screen != IntPtr.Zero ? CreateCompatibleDC(screen) : IntPtr.Zero;
             IntPtr handle = IntPtr.Zero;
             IntPtr previous = IntPtr.Zero;
             try
             {
+                if (screen == IntPtr.Zero || memory == IntPtr.Zero) return;
                 handle = bitmap.GetHbitmap(Color.FromArgb(0));
                 previous = SelectObject(memory, handle);
                 NativePoint destination = new NativePoint(Left, Top);
@@ -1736,8 +1772,8 @@ public sealed class MiniInfoForm : Form
             {
                 if (previous != IntPtr.Zero) SelectObject(memory, previous);
                 if (handle != IntPtr.Zero) DeleteObject(handle);
-                DeleteDC(memory);
-                ReleaseDC(IntPtr.Zero, screen);
+                if (memory != IntPtr.Zero) DeleteDC(memory);
+                if (screen != IntPtr.Zero) ReleaseDC(IntPtr.Zero, screen);
             }
         }
         painted = true;

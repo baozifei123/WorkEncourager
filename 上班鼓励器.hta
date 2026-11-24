@@ -75,7 +75,7 @@
   .track { position: relative; top: 8px; height: 13px; background: #0a1626; border: 1px solid #2b4a6e; border-radius: 8px; overflow: hidden; transition: border-color .35s, box-shadow .35s; }
   .fill { position: relative; height: 100%; width: 0; border-radius: 8px; transition: width .3s, background .35s, box-shadow .35s; }
   .fill:after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: linear-gradient(180deg, rgba(255,255,255,.14) 0, rgba(255,255,255,.02) 38%, rgba(0,0,0,.12) 100%); transition: opacity .35s; z-index: 3; }
-  .burn-layer, .frost-layer { position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; opacity: 0; transition: opacity .35s ease; pointer-events: none; z-index: 1; }
+  .burn-layer, .frost-layer { display: none; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; opacity: 0; transition: opacity .35s ease; pointer-events: none; z-index: 1; }
   .burn-layer {
     background:
       linear-gradient(180deg, rgba(96,34,2,.92) 0, rgba(255,176,34,.76) 12%, rgba(255,250,186,.98) 42%, rgba(255,253,205,.98) 58%, rgba(255,196,48,.78) 88%, rgba(96,34,2,.9) 100%),
@@ -87,51 +87,53 @@
       linear-gradient(90deg, #1b3038, #35535e 58%, #6f929b);
     box-shadow: inset 0 1px 0 rgba(232,251,253,.72), inset 0 -1px 0 rgba(232,251,253,.42);
   }
-  .energy.overtime .burn-layer { opacity: 1; }
-  .energy.paused .frost-layer { opacity: 1; }
-  .energy.paused .burn-layer { opacity: 0; }
+  /* mshta.exe 在 IE11 下默认走 WARP 纯 CPU 软件渲染，任何常驻 CSS @keyframes 都会拉起 60Hz 重绘并持续耗核/涨内存；
+     因此非激活层统一 display: none，界面采用多层静态光影 + 加班低频 SVG 路径更新保持质感。 */
+  .energy.overtime .burn-layer { display: block; opacity: 1; }
+  .energy.paused .frost-layer { display: block; opacity: 1; }
+  .energy.paused .burn-layer { display: none; opacity: 0; }
   .energy.cool .fill { background: linear-gradient(90deg, #244a66, #5f93b5); box-shadow: inset 0 1px 0 rgba(180,230,255,.3), 0 0 10px rgba(90,190,255,.18); }
   .energy.warm .fill { background: linear-gradient(90deg, #414c5e, #a46e43 52%, #d8a56e); }
   .energy.hot .fill { background: linear-gradient(90deg, #5a3a25, #b96b2f 52%, #e8a95c); }
-  .energy.cool .fill:after { background: linear-gradient(90deg, rgba(180,225,255,0), rgba(180,225,255,.42) 50%, rgba(180,225,255,0)); background-size: 52% 100%; background-repeat: no-repeat; animation: coolSweep 8s linear infinite; }
-  .energy.warm .fill:after { background: linear-gradient(90deg, rgba(255,220,160,0), rgba(255,220,160,.45) 50%, rgba(255,220,160,0)); background-size: 52% 100%; background-repeat: no-repeat; animation: warmSweep 5.2s linear infinite; }
-  .energy.hot .fill:after { background: linear-gradient(90deg, rgba(255,225,150,0), rgba(255,235,180,.58) 50%, rgba(255,225,150,0)); background-size: 52% 100%; background-repeat: no-repeat; animation: hotSweep 3.4s linear infinite; }
+  .energy.cool .fill:after { background: linear-gradient(90deg, rgba(180,225,255,0), rgba(180,225,255,.26) 55%, rgba(180,225,255,0)); }
+  .energy.warm .fill:after { background: linear-gradient(90deg, rgba(255,220,160,0), rgba(255,220,160,.3) 55%, rgba(255,220,160,0)); }
+  .energy.hot .fill:after { background: linear-gradient(90deg, rgba(255,225,150,0), rgba(255,235,180,.38) 55%, rgba(255,225,150,0)); }
   .energy.warm .fill:before, .energy.hot .fill:before { content: ""; position: absolute; top: 1px; right: -1px; bottom: 1px; width: 2px; border-radius: 2px; background: rgba(255,244,220,.75); box-shadow: 0 0 7px rgba(255,210,150,.5); z-index: 2; }
   .energy.hot .fill:before { background: rgba(255,248,225,.95); box-shadow: 0 0 10px rgba(255,200,110,.65); }
-  .stage-tip { position: absolute; z-index: 2; right: -12px; top: 50%; width: 28px; height: 28px; margin-top: -14px; border-radius: 50%; background: radial-gradient(circle, rgba(255,244,220,.95), rgba(255,210,150,0) 70%); opacity: 0; transition: opacity .35s ease; pointer-events: none; }
-  .energy.cool .stage-tip { opacity: .42; background: radial-gradient(circle, rgba(190,230,255,.9), rgba(150,210,255,0) 70%); animation: tipPulse 7.5s ease-in-out infinite alternate; }
-  .energy.warm .stage-tip { opacity: .62; animation: tipPulse 4.8s ease-in-out infinite alternate; }
-  .energy.hot .stage-tip { opacity: .95; animation: tipPulse 3.2s ease-in-out infinite alternate; }
-  .energy.paused .stage-tip { opacity: 0; }
-  /* 冷阶段：深海微光，用缓慢呼吸、漂浮冷光和前缘信标表现“安静但活着”。 */
-  .energy.cool .track { border-color: #315a7c; animation: coolTrackBreathe 7s ease-in-out infinite alternate; }
-  .cool-layer { position: absolute; z-index: 2; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; opacity: 0; transition: opacity .35s ease; pointer-events: none; }
-  .energy.cool .cool-layer { opacity: 1; }
-  .energy.paused .cool-layer { opacity: 0; }
-  .cool-layer:before { content: ""; position: absolute; top: -3px; bottom: -3px; right: -5px; width: 24px; border-radius: 50%; background: radial-gradient(circle at 100% 50%, rgba(175,235,255,.9), rgba(120,195,255,0) 72%); animation: coolEdgeBreathe 7s ease-in-out infinite alternate; }
-  .cool-layer:after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; background: linear-gradient(90deg, rgba(120,200,255,0), rgba(150,225,255,.22) 52%, rgba(120,200,255,0)); animation: coolBreathe 7s ease-in-out infinite alternate; }
-  .cool-layer i { position: absolute; width: 3.5px; height: 3.5px; border-radius: 50%; background: rgba(205,242,255,.95); box-shadow: 0 0 8px rgba(120,210,255,.95); opacity: 0; animation: coolMote 9s ease-in-out infinite; }
-  .cool-layer i:nth-child(1) { left: 12%; top: 2px; animation-duration: 8s; animation-delay: -1s; }
-  .cool-layer i:nth-child(2) { left: 28%; top: 6px; animation-duration: 10s; animation-delay: -4s; width: 2.5px; height: 2.5px; }
-  .cool-layer i:nth-child(3) { left: 44%; top: 4px; animation-duration: 9s; animation-delay: -6s; }
-  .cool-layer i:nth-child(4) { left: 61%; top: 7px; animation-duration: 11s; animation-delay: -2s; width: 2.5px; height: 2.5px; }
-  .cool-layer i:nth-child(5) { left: 76%; top: 3px; animation-duration: 8.5s; animation-delay: -5s; }
-  .cool-layer i:nth-child(6) { left: 88%; top: 6px; animation-duration: 10.5s; animation-delay: -7s; width: 2.5px; height: 2.5px; }
+  .stage-tip { display: none; position: absolute; z-index: 2; right: -12px; top: 50%; width: 28px; height: 28px; margin-top: -14px; border-radius: 50%; background: radial-gradient(circle, rgba(255,244,220,.95), rgba(255,210,150,0) 70%); opacity: 0; transition: opacity .35s ease; pointer-events: none; }
+  .energy.cool .stage-tip { display: block; opacity: .45; background: radial-gradient(circle, rgba(190,230,255,.9), rgba(150,210,255,0) 70%); }
+  .energy.warm .stage-tip { display: block; opacity: .65; }
+  .energy.hot .stage-tip { display: block; opacity: .92; }
+  .energy.paused .stage-tip { display: none; opacity: 0; }
+  /* 冷阶段：深海微光，用静谧冷光、散落微粒和前缘信标表现“安静但活着”。 */
+  .energy.cool .track { border-color: #315a7c; box-shadow: 0 0 11px rgba(85,180,245,.24); }
+  .cool-layer { display: none; position: absolute; z-index: 2; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; opacity: 0; transition: opacity .35s ease; pointer-events: none; }
+  .energy.cool .cool-layer { display: block; opacity: 1; }
+  .energy.paused .cool-layer { display: none; opacity: 0; }
+  .cool-layer:before { content: ""; position: absolute; top: -3px; bottom: -3px; right: -5px; width: 24px; border-radius: 50%; background: radial-gradient(circle at 100% 50%, rgba(175,235,255,.85), rgba(120,195,255,0) 72%); }
+  .cool-layer:after { content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; background: linear-gradient(90deg, rgba(120,200,255,0), rgba(150,225,255,.2) 52%, rgba(120,200,255,0)); }
+  .cool-layer i { position: absolute; width: 3.5px; height: 3.5px; border-radius: 50%; background: rgba(205,242,255,.95); box-shadow: 0 0 6px rgba(120,210,255,.85); opacity: .72; }
+  .cool-layer i:nth-child(1) { left: 12%; top: 2px; opacity: .62; }
+  .cool-layer i:nth-child(2) { left: 28%; top: 6px; width: 2.5px; height: 2.5px; opacity: .48; }
+  .cool-layer i:nth-child(3) { left: 44%; top: 4px; opacity: .82; }
+  .cool-layer i:nth-child(4) { left: 61%; top: 7px; width: 2.5px; height: 2.5px; opacity: .52; }
+  .cool-layer i:nth-child(5) { left: 76%; top: 3px; opacity: .76; }
+  .cool-layer i:nth-child(6) { left: 88%; top: 6px; width: 2.5px; height: 2.5px; opacity: .58; }
   /* 暖/热：填充区持续可见的边缘热光；热阶段再加少量上升火星。 */
   .energy.warm .track { border-color: #7c6248; box-shadow: 0 0 8px rgba(220,160,80,.16); }
-  .energy.hot .track { border-color: #b07a35; animation: hotTrackPulse 2.8s ease-in-out infinite alternate; }
-  .stage-glow { position: absolute; z-index: 2; top: -6px; bottom: -6px; right: -12px; width: 52px; border-radius: 50%; opacity: 0; transition: opacity .35s ease; pointer-events: none; background: radial-gradient(ellipse at 100% 50%, rgba(255,205,120,.8), rgba(255,150,50,0) 70%); }
-  .energy.warm .stage-glow { opacity: .5; }
-  .energy.hot .stage-glow { opacity: .95; background: radial-gradient(ellipse at 100% 50%, rgba(255,225,150,.95), rgba(255,130,40,0) 70%); animation: stageGlowPulse 2.6s ease-in-out infinite alternate; }
-  .energy.paused .stage-glow { opacity: 0; }
-  .stage-embers { position: absolute; z-index: 3; right: 0; bottom: 6px; width: 64px; height: 30px; opacity: 0; transition: opacity .35s ease; pointer-events: none; }
-  .energy.hot .stage-embers { opacity: 1; }
-  .energy.paused .stage-embers { opacity: 0; }
-  .stage-embers i { position: absolute; right: 0; bottom: 0; width: 3px; height: 3px; border-radius: 50%; background: #ffe08a; box-shadow: 0 0 7px rgba(255,190,60,.95); opacity: 0; animation: stageEmber 2.8s ease-out infinite; }
-  .stage-embers i:nth-child(1) { right: 4px; animation-delay: .2s; }
-  .stage-embers i:nth-child(2) { right: 18px; animation-delay: 1.1s; width: 2px; height: 2px; }
-  .stage-embers i:nth-child(3) { right: 32px; animation-delay: .7s; }
-  .stage-embers i:nth-child(4) { right: 46px; animation-delay: 1.8s; width: 2px; height: 2px; }
+  .energy.hot .track { border-color: #b07a35; box-shadow: 0 0 14px rgba(255,165,55,.3); }
+  .stage-glow { display: none; position: absolute; z-index: 2; top: -6px; bottom: -6px; right: -12px; width: 52px; border-radius: 50%; opacity: 0; transition: opacity .35s ease; pointer-events: none; background: radial-gradient(ellipse at 100% 50%, rgba(255,205,120,.8), rgba(255,150,50,0) 70%); }
+  .energy.warm .stage-glow { display: block; opacity: .5; }
+  .energy.hot .stage-glow { display: block; opacity: .92; background: radial-gradient(ellipse at 100% 50%, rgba(255,225,150,.95), rgba(255,130,40,0) 70%); }
+  .energy.paused .stage-glow { display: none; opacity: 0; }
+  .stage-embers { display: none; position: absolute; z-index: 3; right: 0; bottom: 6px; width: 64px; height: 30px; opacity: 0; transition: opacity .35s ease; pointer-events: none; }
+  .energy.hot .stage-embers { display: block; opacity: 1; }
+  .energy.paused .stage-embers { display: none; opacity: 0; }
+  .stage-embers i { position: absolute; right: 0; bottom: 8px; width: 3px; height: 3px; border-radius: 50%; background: #ffe08a; box-shadow: 0 0 6px rgba(255,190,60,.9); opacity: .72; }
+  .stage-embers i:nth-child(1) { right: 6px; bottom: 9px; opacity: .8; }
+  .stage-embers i:nth-child(2) { right: 20px; bottom: 17px; width: 2px; height: 2px; opacity: .52; }
+  .stage-embers i:nth-child(3) { right: 34px; bottom: 12px; opacity: .76; }
+  .stage-embers i:nth-child(4) { right: 48px; bottom: 20px; width: 2px; height: 2px; opacity: .45; }
   @keyframes coolTrackBreathe { from { box-shadow: 0 0 8px rgba(80,170,230,.16); } to { box-shadow: 0 0 16px rgba(90,190,255,.34); } }
   @keyframes coolEdgeBreathe { from { opacity: .55; } to { opacity: 1; } }
   @keyframes coolBreathe { from { opacity: .5; } to { opacity: 1; } }
@@ -145,44 +147,42 @@
       linear-gradient(90deg, #1c0604, #5c1508 30%, #b84614 62%, #ff9a2e 86%, #ffd37a);
     box-shadow: inset 0 1px 0 rgba(255,120,60,.2);
   }
-  .energy.overtime .fill:before { content: ""; position: absolute; top: -1px; right: -1px; bottom: -1px; width: 2px; border-radius: 2px; background: #fffbe6; box-shadow: 0 0 12px rgba(255,200,90,.95), 0 0 24px rgba(255,120,30,.5); animation: leadBreathe 2.4s ease-in-out infinite alternate; z-index: 2; }
+  .energy.overtime .fill:before { content: ""; position: absolute; top: -1px; right: -1px; bottom: -1px; width: 2px; border-radius: 2px; background: #fffbe6; box-shadow: 0 0 12px rgba(255,200,90,.95), 0 0 24px rgba(255,120,30,.5); z-index: 2; }
   .energy.overtime .fill:after {
-    background: linear-gradient(90deg, rgba(255,240,200,0) 0, rgba(255,240,200,.5) 50%, rgba(255,240,200,0) 100%);
-    background-size: 55% 100%;
-    background-repeat: no-repeat;
-    animation: heatSweep 1.5s linear infinite;
+    background: linear-gradient(90deg, rgba(255,240,200,0) 0, rgba(255,240,200,.36) 52%, rgba(255,240,200,0) 100%);
     opacity: 1;
   }
-  .energy.overtime .track { border-color: #d08a1f; box-shadow: 0 0 14px rgba(255,190,40,.5), 0 0 30px rgba(255,150,20,.22); animation: heatBreathe 2.8s ease-in-out infinite alternate; }
+  .energy.overtime .track { border-color: #d08a1f; box-shadow: 0 0 14px rgba(255,190,40,.46), 0 0 26px rgba(255,150,20,.2); }
   /* 热浪从前缘升起，使用没有轮廓的暖色带，避免像火苗贴纸。 */
-  .heat-haze { position: absolute; z-index: 1; right: 8px; top: -14px; width: 176px; height: 32px; opacity: 0; transform: translateY(5px) scaleY(.7); transform-origin: 50% 100%; transition: opacity .35s ease, transform .35s ease; pointer-events: none; background: radial-gradient(ellipse at 62% 100%, rgba(255,170,80,.22), rgba(255,120,40,0) 70%); }
-  .energy.overtime .heat-haze { opacity: 1; transform: none; }
-  .heat-haze:before, .heat-haze:after { content: ""; position: absolute; left: 0; right: 0; border-radius: 50%; background: radial-gradient(ellipse at 50% 100%, rgba(255,184,96,.5), rgba(255,126,44,.16) 46%, rgba(255,100,30,0) 74%); animation: heatWave 3.2s ease-in-out infinite; }
-  .heat-haze:before { bottom: 1px; height: 17px; }
-  .heat-haze:after { bottom: 9px; height: 12px; opacity: .8; animation-duration: 4.1s; animation-delay: 1.4s; }
+  .heat-haze { display: none; position: absolute; z-index: 1; right: 8px; top: -14px; width: 176px; height: 32px; opacity: 0; transform: translateY(5px) scaleY(.7); transform-origin: 50% 100%; transition: opacity .35s ease, transform .35s ease; pointer-events: none; background: radial-gradient(ellipse at 62% 100%, rgba(255,170,80,.22), rgba(255,120,40,0) 70%); }
+  .energy.overtime .heat-haze { display: block; opacity: 1; transform: none; }
+  .heat-haze:before, .heat-haze:after { content: ""; position: absolute; left: 0; right: 0; border-radius: 50%; background: radial-gradient(ellipse at 50% 100%, rgba(255,184,96,.42), rgba(255,126,44,.14) 46%, rgba(255,100,30,0) 74%); }
+  .heat-haze:before { bottom: 1px; height: 17px; opacity: .7; }
+  .heat-haze:after { bottom: 9px; height: 12px; opacity: .48; }
   /* 参考白热核心：上下边缘用不规则电弧，避免火舌贴纸感。 */
-  .burn-lightning { position: absolute; z-index: 2; left: 0; right: 0; top: -4px; height: 34px; opacity: 0; transition: opacity .35s ease; pointer-events: none; }
-  .energy.overtime .burn-lightning { opacity: 1; }
+  .burn-lightning { display: none; position: absolute; z-index: 2; left: 0; right: 0; top: -4px; height: 34px; opacity: 0; transition: opacity .35s ease; pointer-events: none; }
+  .energy.overtime .burn-lightning { display: block; opacity: 1; }
   .burn-lightning svg { display: block; width: 100%; height: 100%; }
-  .burn-wisp { position: absolute; bottom: 20px; width: 16px; height: 12px; border-radius: 55% 45% 48% 52%; background: radial-gradient(ellipse at 50% 100%, rgba(255,250,200,.9), rgba(255,180,40,.45) 45%, rgba(255,120,20,0) 75%); transform-origin: 50% 100%; opacity: 0; animation: wispDance 2.8s ease-in-out infinite; }
-  .energy.overtime .burn-wisp { opacity: .85; }
-  .burn-wisp.w1 { left: 6%; width: 12px; height: 10px; animation-delay: .1s; }
-  .burn-wisp.w2 { left: 22%; width: 20px; height: 16px; animation-delay: 1.2s; }
-  .burn-wisp.w3 { left: 43%; width: 14px; height: 13px; animation-delay: .6s; }
-  .burn-wisp.w4 { left: 66%; width: 22px; height: 17px; animation-delay: 1.7s; }
-  .burn-wisp.w5 { left: 87%; width: 13px; height: 11px; animation-delay: .3s; }
-  .frost-arcs { position: absolute; z-index: 2; left: 0; top: -4px; width: 100%; height: 34px; opacity: 0; transition: opacity .35s ease; pointer-events: none; }
-  .energy.paused .frost-arcs { opacity: .68; animation: frostArcPulse 6.5s ease-in-out infinite; }
+  .burn-wisp { position: absolute; bottom: 20px; width: 16px; height: 12px; border-radius: 55% 45% 48% 52%; background: radial-gradient(ellipse at 50% 100%, rgba(255,250,200,.85), rgba(255,180,40,.42) 45%, rgba(255,120,20,0) 75%); transform-origin: 50% 100%; opacity: 0; }
+  .energy.overtime .burn-wisp { opacity: .65; }
+  .burn-wisp.w1 { left: 6%; width: 12px; height: 10px; }
+  .burn-wisp.w2 { left: 22%; width: 20px; height: 16px; }
+  .burn-wisp.w3 { left: 43%; width: 14px; height: 13px; }
+  .burn-wisp.w4 { left: 66%; width: 22px; height: 17px; }
+  .burn-wisp.w5 { left: 87%; width: 13px; height: 11px; }
+  .frost-arcs { display: none; position: absolute; z-index: 2; left: 0; top: -4px; width: 100%; height: 34px; opacity: 0; transition: opacity .35s ease; pointer-events: none; }
+  .energy.paused .frost-arcs { display: block; opacity: .68; }
   .frost-arcs svg { display: block; width: 100%; height: 100%; }
-  .burn-ember { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: #ffe58a; box-shadow: 0 0 7px rgba(255,190,60,.95); opacity: 0; animation: burnEmber 2.4s ease-out infinite; }
-  .burn-ember.e1 { right: 34px; bottom: 14px; animation-delay: .2s; }
-  .burn-ember.e2 { right: 76px; bottom: 12px; width: 3px; height: 3px; animation-delay: .9s; }
-  .burn-ember.e3 { right: 122px; bottom: 15px; animation-delay: 1.6s; }
-  .burn-ember.e4 { right: 158px; bottom: 11px; width: 3px; height: 3px; animation-delay: 1.1s; }
-  .burn-ember.e5 { right: 198px; bottom: 13px; animation-delay: .5s; }
-  .burn-ember.e6 { right: 242px; bottom: 15px; width: 3px; height: 3px; animation-delay: 1.9s; }
-  .burn-ember.e7 { right: 286px; bottom: 12px; animation-delay: 1.3s; }
-  .burn-ember.e8 { right: 330px; bottom: 14px; width: 3px; height: 3px; animation-delay: 2.1s; }
+  .burn-ember { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: #ffe58a; box-shadow: 0 0 6px rgba(255,190,60,.85); opacity: 0; }
+  .energy.overtime .burn-ember { opacity: .72; }
+  .burn-ember.e1 { right: 34px; bottom: 21px; opacity: .8; }
+  .burn-ember.e2 { right: 76px; bottom: 16px; width: 3px; height: 3px; opacity: .55; }
+  .burn-ember.e3 { right: 122px; bottom: 24px; opacity: .75; }
+  .burn-ember.e4 { right: 158px; bottom: 18px; width: 3px; height: 3px; opacity: .5; }
+  .burn-ember.e5 { right: 198px; bottom: 22px; opacity: .78; }
+  .burn-ember.e6 { right: 242px; bottom: 17px; width: 3px; height: 3px; opacity: .52; }
+  .burn-ember.e7 { right: 286px; bottom: 23px; opacity: .72; }
+  .burn-ember.e8 { right: 330px; bottom: 19px; width: 3px; height: 3px; opacity: .48; }
   .energy.paused .fill {
     background:
       linear-gradient(180deg, rgba(12,30,38,.55) 0, rgba(255,255,255,0) 35%, rgba(10,28,36,.42) 100%),
@@ -203,18 +203,19 @@
     background-position: 15% 0, 42% 0, 68% 0, 86% 0, 0 0, 0 0, 0 0;
     background-size: 34px 100%, 26px 100%, 30px 100%, 22px 100%, 100% 100%, 100% 100%, 100% 100%;
     background-repeat: no-repeat;
-    animation: frostShimmer 7s ease-in-out infinite;
-    opacity: .9;
+    opacity: .88;
   }
-  .energy.paused .track { border-color: #668a94; box-shadow: 0 0 7px rgba(120,180,195,.18); animation: frostBreathe 5.2s ease-in-out infinite alternate; }
-  .energy.paused .heat-haze { opacity: 0; transform: translateY(3px) scaleY(.75); }
-  .energy.paused .burn-lightning { opacity: 0; }
+  .energy.paused .track { border-color: #668a94; box-shadow: 0 0 7px rgba(120,180,195,.18); }
+  .energy.paused .heat-haze { display: none; opacity: 0; transform: translateY(3px) scaleY(.75); }
+  .energy.paused .burn-lightning { display: none; opacity: 0; }
   .motion-off .energy .fill, .motion-off .energy .fill:before, .motion-off .energy .fill:after, .motion-off .energy .track, .motion-off .energy .burn-layer, .motion-off .energy .frost-layer, .motion-off .energy .heat-haze, .motion-off .energy .heat-haze:before, .motion-off .energy .heat-haze:after, .motion-off .energy .burn-lightning, .motion-off .energy .burn-wisp, .motion-off .energy .burn-ember, .motion-off .energy .frost-arcs, .motion-off .energy .stage-tip, .motion-off .energy .cool-layer, .motion-off .energy .cool-layer:before, .motion-off .energy .cool-layer:after, .motion-off .energy .cool-layer i, .motion-off .energy .stage-glow, .motion-off .energy .stage-embers, .motion-off .energy .stage-embers i { animation: none; }
   .motion-off .energy .fill, .motion-off .energy .fill:after, .motion-off .energy .burn-layer, .motion-off .energy .frost-layer, .motion-off .energy .heat-haze, .motion-off .energy .burn-lightning, .motion-off .energy .frost-arcs { transition: none; }
   .motion-off .energy .cool-layer i { opacity: .5; }
   .motion-off .energy .stage-embers i { opacity: .3; }
   .motion-off .energy.overtime .burn-wisp { opacity: .55; }
   .motion-off .energy .burn-ember { opacity: 0; }
+  .panel-hidden .energy, .panel-hidden .energy *, .panel-hidden .energy *:before, .panel-hidden .energy *:after { animation: none !important; transition: none !important; }
+  .panel-hidden .energy .cool-layer, .panel-hidden .energy .stage-embers, .panel-hidden .energy .heat-haze, .panel-hidden .energy .burn-lightning, .panel-hidden .energy .frost-arcs { display: none !important; }
   @keyframes leadBreathe { from { opacity: .65; } to { opacity: 1; } }
   @keyframes heatSweep { from { background-position: -120px 0, 0 0; } to { background-position: 620px 0, 0 0; } }
   @keyframes heatWave { 0% { transform: translateY(2px) scaleX(.94) skewX(-2deg); opacity: .3; } 55% { opacity: .72; } 100% { transform: translateY(-7px) scaleX(1.06) skewX(3deg); opacity: 0; } }
@@ -599,12 +600,11 @@
       <span class="heat-haze" aria-hidden="true"></span>
       <span class="burn-lightning" aria-hidden="true">
         <svg viewBox="0 0 470 34" preserveAspectRatio="none" focusable="false">
-          <defs>
-            <filter id="boltGlow" x="-10%" y="-30%" width="120%" height="160%"><feGaussianBlur stdDeviation="1.8" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-          </defs>
-          <g filter="url(#boltGlow)">
-            <path id="burnEdgeTop" d="M0 13 L470 13" fill="none" stroke="#fff3b0" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>
-            <path id="burnEdgeBottom" d="M0 26 L470 26" fill="none" stroke="#fff3b0" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round"/>
+          <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path id="burnEdgeTopGlow" d="M0 13 L470 13" stroke="#ffbe3c" stroke-opacity="0.32" stroke-width="3.4"/>
+            <path id="burnEdgeBottomGlow" d="M0 26 L470 26" stroke="#ffbe3c" stroke-opacity="0.32" stroke-width="3.4"/>
+            <path id="burnEdgeTop" d="M0 13 L470 13" stroke="#fff3b0" stroke-width="1.15"/>
+            <path id="burnEdgeBottom" d="M0 26 L470 26" stroke="#fff3b0" stroke-width="1.15"/>
           </g>
         </svg>
         <i class="burn-wisp w1"></i><i class="burn-wisp w2"></i><i class="burn-wisp w3"></i><i class="burn-wisp w4"></i><i class="burn-wisp w5"></i>
@@ -612,12 +612,13 @@
       </span>
       <span class="frost-arcs" id="frostArcs" aria-hidden="true">
         <svg viewBox="0 0 470 34" preserveAspectRatio="none" focusable="false">
-          <defs>
-            <filter id="frostGlow" x="-10%" y="-30%" width="120%" height="160%"><feGaussianBlur stdDeviation="1.4" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-          </defs>
-          <g filter="url(#frostGlow)">
-            <path d="M0 12 L10 14 L21 10 L33 15 L47 11 L60 16 L73 12 L86 15 L101 10 L115 14 L129 12 L143 16 L158 11 L172 15 L187 12 L201 16 L215 11 L229 14 L244 12 L258 16 L273 12 L287 15 L302 11 L316 14 L331 12 L345 16 L360 12 L374 15 L389 11 L403 14 L418 12 L432 16 L447 12 L460 14 L470 12 M73 12 L77 7 M201 16 L205 21 M345 16 L340 21" fill="none" stroke="#d8f6ff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M0 26 L12 24 L25 27 L39 23 L53 26 L67 22 L81 25 L95 27 L109 23 L123 26 L137 24 L151 28 L165 24 L179 27 L193 25 L207 28 L221 24 L235 26 L249 23 L263 27 L277 25 L291 28 L305 24 L319 26 L333 23 L347 27 L361 25 L375 28 L389 24 L403 26 L417 23 L431 27 L445 25 L459 27 L470 25 M151 28 L147 33 M291 28 L296 33 M431 27 L426 32" fill="none" stroke="#d8f6ff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+          <g fill="none" stroke="#9ce8ff" stroke-opacity="0.26" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M0 12 L10 14 L21 10 L33 15 L47 11 L60 16 L73 12 L86 15 L101 10 L115 14 L129 12 L143 16 L158 11 L172 15 L187 12 L201 16 L215 11 L229 14 L244 12 L258 16 L273 12 L287 15 L302 11 L316 14 L331 12 L345 16 L360 12 L374 15 L389 11 L403 14 L418 12 L432 16 L447 12 L460 14 L470 12 M73 12 L77 7 M201 16 L205 21 M345 16 L340 21"/>
+            <path d="M0 26 L12 24 L25 27 L39 23 L53 26 L67 22 L81 25 L95 27 L109 23 L123 26 L137 24 L151 28 L165 24 L179 27 L193 25 L207 28 L221 24 L235 26 L249 23 L263 27 L277 25 L291 28 L305 24 L319 26 L333 23 L347 27 L361 25 L375 28 L389 24 L403 26 L417 23 L431 27 L445 25 L459 27 L470 25 M151 28 L147 33 M291 28 L296 33 M431 27 L426 32"/>
+          </g>
+          <g fill="none" stroke="#d8f6ff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M0 12 L10 14 L21 10 L33 15 L47 11 L60 16 L73 12 L86 15 L101 10 L115 14 L129 12 L143 16 L158 11 L172 15 L187 12 L201 16 L215 11 L229 14 L244 12 L258 16 L273 12 L287 15 L302 11 L316 14 L331 12 L345 16 L360 12 L374 15 L389 11 L403 14 L418 12 L432 16 L447 12 L460 14 L470 12 M73 12 L77 7 M201 16 L205 21 M345 16 L340 21"/>
+            <path d="M0 26 L12 24 L25 27 L39 23 L53 26 L67 22 L81 25 L95 27 L109 23 L123 26 L137 24 L151 28 L165 24 L179 27 L193 25 L207 28 L221 24 L235 26 L249 23 L263 27 L277 25 L291 28 L305 24 L319 26 L333 23 L347 27 L361 25 L375 28 L389 24 L403 26 L417 23 L431 27 L445 25 L459 27 L470 25 M151 28 L147 33 M291 28 L296 33 M431 27 L426 32"/>
           </g>
         </svg>
       </span>
@@ -990,7 +991,7 @@ function bankPetSkin(settings, customAvailable) {
   return settings.petSkin;
 }
 function bankHasCustomPetImage() {
-  try { return new ActiveXObject("Scripting.FileSystemObject").FileExists(appPath("assets\\custom-character.png")); }
+  try { return (typeof getFso === "function" ? getFso() : new ActiveXObject("Scripting.FileSystemObject")).FileExists(appPath("assets\\custom-character.png")); }
   catch (e) { return false; }
 }
 function activePetSkin() {
@@ -1039,9 +1040,9 @@ function bankPanelBounds(pet, panelWidth, panelHeight, gap) {
 /* 本地数据与输入状态；不会记录具体按键、鼠标位置或操作内容。 */
 var DATA_FILE = "workbank.json", BACKUP_FILE = "workbank.json.bak", TEMP_FILE = "workbank.json.tmp";
 var IDLE_LIMIT = 120000, MAX_TICK_GAP = 2500, SAMPLE_MAX_AGE = 3500;
-/* 桌宠看门狗。正常 tick 间隔 250ms；若主窗口自己的定时器长时间停摆（系统卡顿、模态框等），
-   恢复后的第一轮只补心跳、不判死，并给桌宠几秒恢复时间，避免双方互相误判。 */
-var PET_BEAT_TIMEOUT = 30000, PET_STALL_GAP = 3000, PET_STALL_GRACE = 5000;
+/* 桌宠看门狗。正常 tick 间隔 250ms；若主窗口自己的定时器长时间停摆（系统卡顿、休眠唤醒、模态框等），
+   恢复后的第一轮只补心跳、不判死，并给桌宠留出恢复时间，避免双方互相误判。 */
+var PET_BEAT_TIMEOUT = 30000, PET_STALL_GAP = 3000, PET_STALL_GRACE = 15000;
 var FIGHT_OVERTIME_SECONDS = 2 * 3600;
 var bank = { version: 1, settings: null, days: {} };
 var cachedPetSkin = null;
@@ -1056,12 +1057,16 @@ var lockPausedTracking = false, startWhenSessionReady = false;
 var exportDialogPath = "", exportDialogKind = "", exportDialogStarted = 0, exportDialogTimer = null, exportDialogProcess = null;
 var pinned = false, pinPending = false, pinDesired = false, pinRemember = false;
 var pinStarted = 0, pinResultPath = "", pinPreviousTitle = "", pinTimer = null;
-var petStarting = false, petRunning = false, petStarted = 0, petLastHeartbeat = 0, petLastState = "";
-var lastAppTick = 0, petStallGraceUntil = 0;
+var petStarting = false, petRunning = false, petStarted = 0, petLastHeartbeat = 0, petLastAliveWritten = 0, petLastBeat = 0, petFutureBeatSince = 0, petLastState = "";
+var lastAppTick = 0, petStallGraceUntil = 0, petStallPending = false;
 var petAlivePath = "", petStatePath = "", petBeatPath = "", petReadyPath = "", petControlPath = "", petNoticeDirectory = "", petEventsPath = "", petPosPath = "";
 var petNoticeSequence = 0;
 var petPreviousTitle = "", petTargetTitle = "", petPanelVisible = true, petParentHandle = "";
-var lastBurnStage = "";
+var lastBurnStage = "", lastBurnEdgeAt = 0, lastRenderAt = 0;
+var BURN_EDGE_INTERVAL = 1500, RENDER_INTERVAL = 1000;
+var cachedFso = null, cachedShell = null;
+var domElCache = {}, domTextCache = {}, domClassCache = {}, domAttrCache = {}, domTitleCache = {}, domStyleCache = {};
+var cachedGoalKey = "", cachedGoalItems = null;
 var petTopMost = true, petPositionX = null, petPositionY = null, petBounds = null, panelAnchor = null;
 var celebrateUntil = 0, milestoneDay = "", milestoneStage = 0;
 var goalDay = "", goalSeenEarned = null, goalAnnounced = null;
@@ -1075,8 +1080,49 @@ var draftThemeAlpha = { deep: 100, cream: 100, glass: 82 };
 var activeAlpha = 100, pendingAlpha = 100, settingsEditing = false;
 var PANEL_WIDTH = 530, PANEL_HEIGHT = 720, PANEL_GAP = 12;
 
-function $id(id) { return document.getElementById(id); }
-function text(id, value) { $id(id).innerText = value; }
+function getFso() {
+  if (!cachedFso) cachedFso = new ActiveXObject("Scripting.FileSystemObject");
+  return cachedFso;
+}
+function getShell() {
+  if (!cachedShell) cachedShell = new ActiveXObject("WScript.Shell");
+  return cachedShell;
+}
+function $id(id) {
+  var el = domElCache[id];
+  if (el) return el;
+  el = document.getElementById(id);
+  if (el) domElCache[id] = el;
+  return el;
+}
+function text(id, value) {
+  var next = String(value);
+  if (domTextCache[id] === next) return;
+  domTextCache[id] = next;
+  $id(id).innerText = next;
+}
+function setClass(el, key, value) {
+  if (domClassCache[key] === value && el.className === value) return;
+  domClassCache[key] = value;
+  el.className = value;
+}
+function setAttr(el, key, name, value) {
+  var cacheKey = key + "\0" + name;
+  if (domAttrCache[cacheKey] === value) return;
+  domAttrCache[cacheKey] = value;
+  el.setAttribute(name, value);
+}
+function setTitle(el, key, value) {
+  if (domTitleCache[key] === value && el.title === value) return;
+  domTitleCache[key] = value;
+  el.title = value;
+}
+function setStyle(el, key, prop, value) {
+  var cacheKey = key + "\0" + prop;
+  if (domStyleCache[cacheKey] === value && el.style[prop] === value) return;
+  domStyleCache[cacheKey] = value;
+  el.style[prop] = value;
+}
 function pad(n) { return (n < 10 ? "0" : "") + n; }
 function money(n, precision) { return masked ? "¥ ****" : "¥ " + Math.max(0, n).toFixed(precision === 4 ? 4 : 2); }
 function duration(seconds) {
@@ -1086,7 +1132,8 @@ function duration(seconds) {
 function applyTheme() {
   var classes = "theme-" + theme;
   if (bank.settings && bank.settings.motion === false) classes += " motion-off";
-  document.body.className = classes;
+  if (petRunning && !petPanelVisible) classes += " panel-hidden";
+  if (document.body.className !== classes) document.body.className = classes;
 }
 function normalizeTheme(value) {
   return value === "cream" || value === "glass" ? value : "deep";
@@ -1215,7 +1262,7 @@ function chromeCommand(title, handle, colors, alphaPct, gatePath, resultPath, re
     chromeColor(colors.caption) + "," + chromeColor(colors.text) + "," + chromeColor(colors.border) + "," + colors.dark + "," +
     alphaByte(alphaPct) + "," + psQuote(gatePath) + "," + psQuote(String(revision)) + ")}" +
     "catch {$result=-9};if($result -ne 2){try{[IO.File]::WriteAllText(" + psQuote(resultPath) + ",[string]$result,[Text.Encoding]::ASCII)}catch{}}";
-  var shell = new ActiveXObject("WScript.Shell");
+  var shell = getShell();
   var exe = shell.ExpandEnvironmentStrings("%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
   shell.Run('"' + exe + '" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "' + script + '"', 0, false);
 }
@@ -1236,7 +1283,7 @@ function applyWindowChrome() {
   if (chromeTimer) clearTimeout(chromeTimer);
   try {
     if (!chromeBasePath) {
-      var fso = new ActiveXObject("Scripting.FileSystemObject");
+      var fso = getFso();
       chromeBasePath = fso.GetSpecialFolder(2).Path + "\\WorkBankChrome-" + new Date().getTime() + "-" + Math.floor(Math.random() * 1000000);
       chromeGatePath = chromeBasePath + ".current";
     }
@@ -1264,7 +1311,7 @@ function appPath(name) {
 }
 function readPath(path, unicode) {
   try {
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var fso = getFso();
     if (!fso.FileExists(path)) return "";
     var file = fso.OpenTextFile(path, 1, false, unicode ? -1 : 0);
     var value = file.AtEndOfStream ? "" : file.ReadAll();
@@ -1274,7 +1321,7 @@ function readPath(path, unicode) {
 }
 function writePath(path, value, unicode) {
   try {
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var fso = getFso();
     var file = fso.OpenTextFile(path, 2, true, unicode ? -1 : 0);
     file.Write(value);
     file.Close();
@@ -1284,7 +1331,7 @@ function writePath(path, value, unicode) {
 function deletePath(path) {
   if (!path) return;
   try {
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var fso = getFso();
     if (fso.FileExists(path)) fso.DeleteFile(path, true);
   } catch (e) {}
 }
@@ -1292,7 +1339,7 @@ function publishPetNotice(message) {
   if (!petNoticeDirectory) return false;
   var temporaryPath = "";
   try {
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var fso = getFso();
     if (!fso.FolderExists(petNoticeDirectory)) return false;
     petNoticeSequence++;
     var sequence = String(petNoticeSequence);
@@ -1318,8 +1365,8 @@ function sameWindowsPath(left, right) {
 /* Only create or remove the shortcut this app can positively identify as its own. */
 function setWindowsAutostart(enabled) {
   try {
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
-    var shell = new ActiveXObject("WScript.Shell");
+    var fso = getFso();
+    var shell = getShell();
     var startup = String(shell.SpecialFolders("Startup") || "");
     if (!startup) return false;
     var link = startup + "\\" + STARTUP_LINK_NAME;
@@ -1380,7 +1427,7 @@ function parseBank(raw) {
 }
 function loadBank() {
   try {
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var fso = getFso();
     var mainExists = fso.FileExists(appPath(DATA_FILE));
     var backupExists = fso.FileExists(appPath(BACKUP_FILE));
     if (!mainExists && !backupExists) return;
@@ -1417,7 +1464,7 @@ function loadBank() {
 function saveBank() {
   if (fatalStorage) return false;
   try {
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var fso = getFso();
     var main = appPath(DATA_FILE), backup = appPath(BACKUP_FILE), temp = appPath(TEMP_FILE);
     if (!writePath(temp, JSON.stringify(bank), true)) throw new Error("write failed");
     if (mainValid && fso.FileExists(main)) fso.CopyFile(main, backup, true);
@@ -1492,8 +1539,8 @@ function checkPin() {
 function requestPin(desired, remember) {
   if (pinPending || petStarting) return;
   try {
-    var shell = new ActiveXObject("WScript.Shell");
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var shell = getShell();
+    var fso = getFso();
     var token = "WorkBankPin-" + new Date().getTime() + "-" + Math.floor(Math.random() * 1000000);
     pinResultPath = fso.GetSpecialFolder(2).Path + "\\" + token + ".result";
     pinPreviousTitle = document.title;
@@ -1525,7 +1572,7 @@ function petLaunchCommand(title, x, y) {
 function recoverPetPanel(handle) {
   if (!/^\d{1,20}$/.test(handle)) return;
   try {
-    var shell = new ActiveXObject("WScript.Shell");
+    var shell = getShell();
     var exe = shell.ExpandEnvironmentStrings("%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
     var nativeCode = "using System;using System.Runtime.InteropServices;public static class WorkBankRecovery {" +
       "[DllImport(@user32.dll@)]static extern bool IsWindow(IntPtr h);" +
@@ -1637,18 +1684,21 @@ function cleanupPetFiles() {
   deletePath(petAlivePath);
   deletePath(petStatePath);
   deletePath(petBeatPath);
+  deletePath(petBeatPath ? petBeatPath + ".tmp" : "");
   deletePath(petReadyPath);
+  deletePath(petReadyPath ? petReadyPath + ".tmp" : "");
   deletePath(petControlPath);
   deletePath(petPosPath);
+  deletePath(petPosPath ? petPosPath + ".tmp" : "");
   if (petNoticeDirectory) {
     try {
-      var noticeFso = new ActiveXObject("Scripting.FileSystemObject");
+      var noticeFso = getFso();
       if (noticeFso.FolderExists(petNoticeDirectory)) noticeFso.DeleteFolder(petNoticeDirectory, true);
     } catch (e) {}
   }
   if (petEventsPath) {
     try {
-      var fso = new ActiveXObject("Scripting.FileSystemObject");
+      var fso = getFso();
       if (fso.FolderExists(petEventsPath)) fso.DeleteFolder(petEventsPath, true);
     } catch (e) {}
   }
@@ -1657,8 +1707,15 @@ function stopPet() {
   petStarting = false;
   petRunning = false;
   petStarted = 0;
+  petLastHeartbeat = 0;
+  petLastAliveWritten = 0;
+  petLastBeat = 0;
+  petFutureBeatSince = 0;
+  petStallGraceUntil = 0;
+  petStallPending = false;
   petBounds = null;
   panelAnchor = null;
+  applyTheme();
   cleanupPetFiles();
 }
 function failPet(message) {
@@ -1734,8 +1791,8 @@ function startPet() {
   }
   if (pinPending) { petStarted = -1; return false; }
   try {
-    var shell = new ActiveXObject("WScript.Shell");
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var shell = getShell();
+    var fso = getFso();
     var temp = fso.GetSpecialFolder(2).Path;
     var token = "WorkBankPet-" + new Date().getTime() + "-" + Math.floor(Math.random() * 1000000);
     var base = temp + "\\" + token;
@@ -1762,8 +1819,12 @@ function startPet() {
     panelAnchor = null;
     petStarted = new Date().getTime();
     petLastHeartbeat = petStarted;
+    petLastAliveWritten = petStarted;
+    petLastBeat = 0;
+    petFutureBeatSince = 0;
     petLastState = "";
     petStallGraceUntil = 0;
+    petStallPending = false;
     renderPin();
     writePetState();
     var petX = petPositionX !== null ? petPositionX : -2147483648;
@@ -1781,11 +1842,13 @@ function startPet() {
 function handlePetEvent(value) {
   if (value === "hide") {
     petPanelVisible = false;
+    applyTheme();
     /* 桌宠点击后已先自行隐藏；再回写一次，避免迟到的展开指令把窗口重新拉起。 */
     writePath(petControlPath, "hide", false);
     $id("toast").className = "toast hidden";
   } else if (value === "show") {
     petPanelVisible = true;
+    applyTheme();
     showPanelNearPet();
     render(new Date().getTime());
   } else if (value === "toggle") {
@@ -1814,9 +1877,11 @@ function handlePetEvent(value) {
 function readPetEvents() {
   if (!petEventsPath) return;
   try {
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var fso = getFso();
     if (!fso.FolderExists(petEventsPath)) return;
-    var paths = [], files = new Enumerator(fso.GetFolder(petEventsPath).Files);
+    var folder = fso.GetFolder(petEventsPath);
+    if (folder.Files.Count === 0) return;
+    var paths = [], files = new Enumerator(folder.Files);
     for (; !files.atEnd(); files.moveNext()) {
       var path = String(files.item().Path);
       if (/\.evt$/i.test(path)) paths.push(path);
@@ -1835,11 +1900,23 @@ function petTick(stallDetected) {
   if (stallDetected) {
     petStallGraceUntil = now + PET_STALL_GRACE;
     petLastHeartbeat = 0; /* 立即补写 .alive，让桌宠尽快看到新心跳 */
+    petLastAliveWritten = now;
+    petFutureBeatSince = 0;
+    if (petLastBeat > now) petLastBeat = now;
     if (petStarting) petStarted = now; /* 卡顿时间不计入启动超时 */
   }
-  if (now - petLastHeartbeat >= 5000) {
-    if (!writePath(petAlivePath, "alive", false)) { failPet("桌宠连接中断，工时卡片仍可正常使用。"); return; }
-    petLastHeartbeat = now;
+  if (now < petLastHeartbeat || now - petLastHeartbeat >= 5000) {
+    if (writePath(petAlivePath, "alive", false)) {
+      petLastHeartbeat = now;
+      petLastAliveWritten = now;
+    } else {
+      /* 单次写入冲突（例如安全软件瞬时占用）不直接判死，1 秒后重试，持续超时才退回主界面。 */
+      petLastHeartbeat = now - 4000;
+      if (!stallDetected && now >= petStallGraceUntil && now - petLastAliveWritten > PET_BEAT_TIMEOUT) {
+        failPet("桌宠连接中断，工时卡片仍可正常使用。");
+        return;
+      }
+    }
   }
   if (petStarting) {
     var ready = readPath(petReadyPath, false);
@@ -1851,11 +1928,15 @@ function petTick(stallDetected) {
       petStarting = false;
       petRunning = true;
       petStarted = now;
+      petLastAliveWritten = now;
+      petLastBeat = 0;
+      petFutureBeatSince = 0;
       renderPin();
       applyWindowChrome();
       showPetStatus("");
       var keepVisible = !!fatalStorage || !bank.settings;
       petPanelVisible = keepVisible;
+      applyTheme();
       if (keepVisible) showPanelNearPet();
       else writePath(petControlPath, "hide", false);
     } else if (ready === "error" || now - petStarted > 20000) {
@@ -1863,9 +1944,24 @@ function petTick(stallDetected) {
       return;
     }
   } else {
-    var beat = Number(readPath(petBeatPath, false));
-    if (!stallDetected && now >= petStallGraceUntil && now - petStarted > 8000 &&
-        (!(beat > 0) || now - beat > PET_BEAT_TIMEOUT || beat - now > 3000)) {
+    var rawBeat = readPath(petBeatPath, false);
+    var beatMatch = /^\s*(\d{12,16})\s*$/.exec(rawBeat);
+    var parsedBeat = beatMatch ? Number(beatMatch[1]) : 0;
+    var futureBeat = false;
+    if (parsedBeat > 0) {
+      if (parsedBeat - now > 3000) {
+        futureBeat = true;
+        if (!petFutureBeatSince || now < petFutureBeatSince) petFutureBeatSince = now;
+      } else {
+        petFutureBeatSince = 0;
+        petLastBeat = parsedBeat;
+      }
+    }
+    var effectiveBeat = petLastBeat > 0 ? petLastBeat : parsedBeat;
+    var futureExpired = futureBeat && !stallDetected && now >= petStallGraceUntil &&
+      petFutureBeatSince > 0 && now - petFutureBeatSince > PET_STALL_GRACE;
+    var beatStale = !futureBeat && (!(effectiveBeat > 0) || now - effectiveBeat > PET_BEAT_TIMEOUT);
+    if (!stallDetected && now >= petStallGraceUntil && now - petStarted > 8000 && (futureExpired || beatStale)) {
       failPet("小鲸桌宠已退出或连接中断，工时卡片仍可使用。");
       return;
     }
@@ -1898,8 +1994,8 @@ function workerCommand(alive, sample) {
 }
 function startMonitor() {
   try {
-    var shell = new ActiveXObject("WScript.Shell");
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var shell = getShell();
+    var fso = getFso();
     var temp = fso.GetSpecialFolder(2).Path;
     var token = "workbank-" + new Date().getTime() + "-" + Math.floor(Math.random() * 1000000);
     alivePath = temp + "\\" + token + ".alive";
@@ -2022,6 +2118,10 @@ function bankMergeGoals(goals) {
   return merged;
 }
 function bankGoalList() {
+  var salary = bank.settings ? Number(bank.settings.salary) : 0;
+  var rawCustom = bank.settings && typeof bank.settings.customGoals === "string" ? bank.settings.customGoals : "";
+  var key = salary + "\0" + rawCustom;
+  if (cachedGoalItems && cachedGoalKey === key) return cachedGoalItems;
   var goals = [
     { name: "一支好写的签字笔", value: 6 }, { name: "今天的地铁", value: 8 },
     { name: "早餐豆浆和包子", value: 12 }, { name: "一杯冰美式", value: 19 },
@@ -2033,7 +2133,9 @@ function bankGoalList() {
     { name: "四分之三天房租", value: bank.settings.salary / 40 },
     { name: "一天房租", value: bank.settings.salary / 30 }
   ];
-  return bankMergeGoals(bankGoalCustom(bank.settings.customGoals) || goals);
+  cachedGoalKey = key;
+  cachedGoalItems = bankMergeGoals(bankGoalCustom(bank.settings.customGoals) || goals);
+  return cachedGoalItems;
 }
 function goalText(day) {
   if (!bank.settings) return "每一次认真投入，都值得被看见。";
@@ -2140,20 +2242,36 @@ function burnEdgePath(width, baseY, direction, ampScale) {
   }
   return d;
 }
-function updateBurnEdges(stage) {
+function updateBurnEdges(stage, paused, now) {
   var motionOn = !bank.settings || bank.settings.motion !== false;
   if (stage !== "overtime") { lastBurnStage = stage; return; }
+  if (paused || (petRunning && !petPanelVisible)) return;
   if (!motionOn && lastBurnStage === "overtime") return;
+  var timestamp = typeof now === "number" ? now : new Date().getTime();
+  if (lastBurnStage === "overtime" && timestamp >= lastBurnEdgeAt && timestamp - lastBurnEdgeAt < BURN_EDGE_INTERVAL) return;
   var top = $id("burnEdgeTop"), bottom = $id("burnEdgeBottom");
   if (!top || !bottom) return;
-  top.setAttribute("d", burnEdgePath(470, 13, -1, 1));
-  bottom.setAttribute("d", burnEdgePath(470, 26, 1, 0.7));
+  var topPath = burnEdgePath(470, 13, -1, 1);
+  var bottomPath = burnEdgePath(470, 26, 1, 0.7);
+  top.setAttribute("d", topPath);
+  bottom.setAttribute("d", bottomPath);
+  var topGlow = $id("burnEdgeTopGlow"), bottomGlow = $id("burnEdgeBottomGlow");
+  if (topGlow) topGlow.setAttribute("d", topPath);
+  if (bottomGlow) bottomGlow.setAttribute("d", bottomPath);
   lastBurnStage = stage;
+  lastBurnEdgeAt = timestamp;
+}
+function checkProgressNotifications(day, now) {
+  var restDay = bankIsRestDay(day), pct = bankProgressPercent(day);
+  if (!day.unconfigured) checkGoalReached(day, now);
+  if (!restDay && !day.unconfigured) checkMilestone(now, pct);
 }
 function render(now) {
+  lastRenderAt = now;
   var day = currentDay(now), month = bankMonth(bank.days, bankDate(now).substring(0, 7));
   var restDay = bankIsRestDay(day), pct = bankProgressPercent(day);
   var barPct = restDay && day.activeSeconds > 0 ? 100 : pct;
+  var barWidthPct = Math.round(Math.min(100, Math.max(0, barPct)) * 10) / 10;
   var status = $id("status"), stateText = "未设置", statusClass = "status off";
   if (bank.settings) {
     if (sessionLocked && bankLockMode(bank.settings) !== "off") stateText = "锁屏暂停";
@@ -2167,45 +2285,48 @@ function render(now) {
       else { stateText = "上班中"; statusClass = "status"; }
     }
   }
-  status.className = statusClass;
+  setClass(status, "status", statusClass);
   text("status", stateText);
   text("dateText", bankDate(now));
-  text("todayAmount", money(bankDayAmount(day), 4));
-  $id("todayAmount").title = masked ? "点击显示金额" : "点击隐藏金额";
-  $id("todayAmount").setAttribute("aria-label", "今日赚到 " + money(bankDayAmount(day), 4) + "，" + $id("todayAmount").title);
-  $id("todayAmount").setAttribute("aria-pressed", masked ? "true" : "false");
+  var todayMoney = money(bankDayAmount(day), 4), privacyTitle = masked ? "点击显示金额" : "点击隐藏金额", pressed = masked ? "true" : "false";
+  var todayAmountEl = $id("todayAmount");
+  text("todayAmount", todayMoney);
+  setTitle(todayAmountEl, "todayAmount", privacyTitle);
+  setAttr(todayAmountEl, "todayAmount", "aria-label", "今日赚到 " + todayMoney + "，" + privacyTitle);
+  setAttr(todayAmountEl, "todayAmount", "aria-pressed", pressed);
   text("todayCaption", !bank.settings ? "先设置到手月薪和计划工时" : (day.unconfigured ? "先设置本月计薪天数" :
     (restDay ? "按天核算 · 休息日只记录加班，不增加金额" :
       (day.calculationMode === "days" ? "按天核算" : "按时核算") + " · 时薪 " + money(day.hourlyRate) + " · " + (day.activeSeconds / 28800).toFixed(2) + " 个标准日")));
   text("progressText", day.unconfigured ? "待设置本月计薪天数" : (restDay ? "休息日 · 活跃 " + (day.activeSeconds / 3600).toFixed(2) + " 小时" :
     (day.activeSeconds / 3600).toFixed(2) + " / " + day.dayHours.toFixed(2) + " 小时 · " + Math.floor(pct) + "%"));
-  $id("progressFill").style.width = Math.min(100, Math.max(0, barPct)) + "%";
+  setStyle($id("progressFill"), "progressFill", "width", barWidthPct + "%");
   var stageEmbers = $id("stageEmbers");
-  if (stageEmbers) stageEmbers.style.right = Math.max(0, 100 - Math.min(100, barPct)) + "%";
+  if (stageEmbers) setStyle(stageEmbers, "stageEmbers", "right", (Math.round(Math.max(0, 100 - barWidthPct) * 10) / 10) + "%");
   var stage = (restDay && day.activeSeconds > 0) || pct >= 100 ? "overtime" : (pct >= 90 ? "hot" : (pct >= 60 ? "warm" : "cool"));
-  $id("energyMeter").className = "energy " + stage + ((!tracking || !monitorReady || monitorIdle) ? " paused" : "");
-  updateBurnEdges(stage);
+  var paused = !tracking || !monitorReady || monitorIdle;
+  setClass($id("energyMeter"), "energyMeter", "energy " + stage + (paused ? " paused" : ""));
+  updateBurnEdges(stage, paused, now);
   var frostArcs = $id("frostArcs");
-  if (frostArcs) frostArcs.style.width = Math.max(0, Math.min(100, barPct)) + "%";
+  if (frostArcs) setStyle(frostArcs, "frostArcs", "width", barWidthPct + "%");
   applyTheme();
   text("petSay", petSayText(day));
-  if (!day.unconfigured) checkGoalReached(day, now);
-  if (!restDay && !day.unconfigured) checkMilestone(now, pct);
+  checkProgressNotifications(day, now);
   text("activeText", "已记录 " + duration(day.activeSeconds) + (bankManualMinutes(day) ? " · 补记 " + bankManualMinutes(day) + " 分" : ""));
   text("endText", day.unconfigured ? "待设置当月天数" : (restDay ? "计划休息日" : endDescription(now)));
-  text("monthAmount", money(month.amount));
-  $id("monthAmount").title = masked ? "点击显示金额" : "点击隐藏金额";
-  $id("monthAmount").setAttribute("aria-label", "本月赚到 " + money(month.amount) + "，" + $id("monthAmount").title);
-  $id("monthAmount").setAttribute("aria-pressed", masked ? "true" : "false");
+  var monthMoney = money(month.amount), monthAmountEl = $id("monthAmount");
+  text("monthAmount", monthMoney);
+  setTitle(monthAmountEl, "monthAmount", privacyTitle);
+  setAttr(monthAmountEl, "monthAmount", "aria-label", "本月赚到 " + monthMoney + "，" + privacyTitle);
+  setAttr(monthAmountEl, "monthAmount", "aria-pressed", pressed);
   text("monthDetail", "已记录 " + month.days + " 天 · 活跃 " + duration(month.activeSeconds));
   text("monthOvertime", duration(month.overtimeSeconds));
   text("leaveDetail", "折合 " + (month.overtimeSeconds / 28800).toFixed(1) + " 个标准日（仅供参考）");
   text("anchorText", goalText(day));
   text("btnPrivacy", masked ? "显示金额" : "隐藏金额");
   text("btnTrack", tracking ? "暂停记录" : "开始记录");
-  $id("bankCard").title = stateText + " · 活跃 " + duration(day.activeSeconds) + " · 今日赚到 " + money(bankDayAmount(day), 4);
+  setTitle($id("bankCard"), "bankCard", stateText + " · 活跃 " + duration(day.activeSeconds) + " · 今日赚到 " + todayMoney);
   var monitor = $id("monitorText");
-  monitor.className = "monitor" + (storageProblem || (tracking && !monitorReady && now - monitorStarted > 8000) ? " error" : "");
+  setClass(monitor, "monitorText", "monitor" + (storageProblem || (tracking && !monitorReady && now - monitorStarted > 8000) ? " error" : ""));
   if (storageProblem) text("monitorText", storageProblem);
   else if (bank.settings && bankCalcMode(bank.settings) === "days" && bankPaidDays(bank.settings, bankDate(now).substring(0, 7)) === null)
     text("monitorText", "本月计薪天数未设置，记录已暂停。请在设置中填写并保存。");
@@ -2213,7 +2334,7 @@ function render(now) {
   else if (sessionMonitorFailed && bankLockMode(bank.settings) !== "off") text("monitorText", "锁屏监测不可用，记录已暂停。重试小鲸，或关闭锁屏暂停设置后再开始。");
   else if (bankLockMode(bank.settings) !== "off" && !sessionMonitorReady) text("monitorText", "正在连接锁屏监测；连接成功前不会开始计时。");
   else if (tracking && !monitorReady && now - monitorStarted > 8000) {
-    monitor.innerText = "无法读取系统活跃状态，未计入工时。请检查 PowerShell 和系统策略，然后暂停并重新开始记录。";
+    text("monitorText", "无法读取系统活跃状态，未计入工时。请检查 PowerShell 和系统策略，然后暂停并重新开始记录。");
   } else if (tracking && !monitorReady) text("monitorText", "正在启动本机活跃状态采样；采样就绪前不计时。");
   else if (tracking && monitorIdle) text("monitorText", "已超过 2 分钟没有键鼠操作，暂不累计；再次操作后恢复。");
   else if (recovered) text("monitorText", "主记录无法读取，已使用本机备份；请检查并备份数据文件。");
@@ -2257,9 +2378,12 @@ function tick(skipPet) {
   var now = new Date().getTime();
   var appTickGap = lastAppTick ? now - lastAppTick : 0;
   lastAppTick = now;
+  if (appTickGap > PET_STALL_GAP || appTickGap < -1000) petStallPending = true;
+  var prevTracking = tracking, prevMonitorReady = monitorReady, prevMonitorIdle = monitorIdle;
+  var prevStorageProblem = storageProblem, prevFatalStorage = fatalStorage, addedTotal = 0;
   pauseForMissingPaidMonth(now);
   if (tracking && bank.settings) {
-    if (alivePath && now - lastHeartbeat >= 5000) {
+    if (alivePath && (now < lastHeartbeat || now - lastHeartbeat >= 5000)) {
       if (!writePath(alivePath, "alive", false)) stopMonitor();
       lastHeartbeat = now;
     }
@@ -2271,6 +2395,7 @@ function tick(skipPet) {
       for (var i = 0; i < ranges.length; i++) {
         addedSeconds += addActivity(ranges[i].start, ranges[i].end);
       }
+      addedTotal = addedSeconds;
       var reminderMinutes = bankRestReminder(bank.settings);
       var reminder = bankReminderProgress(restReminderActiveSeconds, addedSeconds, reminderMinutes);
       restReminderActiveSeconds = reminder.seconds;
@@ -2295,8 +2420,23 @@ function tick(skipPet) {
       lastHour = key;
     }
   }
-  render(now);
-  if (skipPet !== true) petTick(appTickGap > PET_STALL_GAP);
+  if (petRunning && !petPanelVisible) {
+    applyTheme();
+    if (addedTotal > 0 || tracking !== prevTracking) checkProgressNotifications(currentDay(now), now);
+  } else {
+    var stateChanged = tracking !== prevTracking || monitorReady !== prevMonitorReady || monitorIdle !== prevMonitorIdle ||
+      storageProblem !== prevStorageProblem || fatalStorage !== prevFatalStorage;
+    if (lastRenderAt === 0 || stateChanged || now < lastRenderAt || now - lastRenderAt >= RENDER_INTERVAL) {
+      render(now);
+    } else if (addedTotal > 0) {
+      checkProgressNotifications(currentDay(now), now);
+    }
+  }
+  if (skipPet !== true) {
+    var stallDetected = petStallPending;
+    petStallPending = false;
+    petTick(stallDetected);
+  }
 }
 function startTracking() {
   if (fatalStorage) { alert(storageProblem); return; }
@@ -2381,7 +2521,9 @@ function openSettings() {
   showThemeMenu(false);
   if (petRunning && !petPanelVisible) {
     petPanelVisible = true;
+    applyTheme();
     showPanelNearPet();
+    render(new Date().getTime());
   }
   var s = bank.settings, customPetImage = bankHasCustomPetImage();
   $id("inPetSkin").value = bankPetSkin(s, customPetImage);
@@ -2680,8 +2822,8 @@ function renderHistory() {
   }
   text("historyPeriodComparison", comparisonText);
   $id("historyPeriod").value = historyPeriodMode;
-  $id("btnPrevMonth").innerText = historyPeriodMode === "week" ? "上周" : "上月";
-  $id("btnNextMonth").innerText = historyPeriodMode === "week" ? "下周" : "下月";
+  text("btnPrevMonth", historyPeriodMode === "week" ? "上周" : "上月");
+  text("btnNextMonth", historyPeriodMode === "week" ? "下周" : "下月");
   $id("monthChart").className = "month-chart" + (historyPeriodMode === "week" ? " history-week" : "");
   $id("monthChart").setAttribute("aria-label", (range.type === "week" ? "每周" : "每月") + "每日活跃工时");
   $id("monthChart").innerHTML = bars;
@@ -2721,7 +2863,7 @@ function writeDataExport(path, kind) {
   var extension = kind === "json" ? /\.json$/i : /\.csv$/i;
   if (!extension.test(path)) { alert("请选择 ." + kind + " 文件名。"); return false; }
   try {
-    var fso = new ActiveXObject("Scripting.FileSystemObject");
+    var fso = getFso();
     if (sameWindowsPath(path, appPath(DATA_FILE)) || sameWindowsPath(path, appPath(BACKUP_FILE)) || sameWindowsPath(path, appPath(TEMP_FILE))) {
       alert("导出文件不能指向程序正在使用的账本文件。"); return false;
     }
@@ -2769,7 +2911,7 @@ function chooseDataExport(kind) {
     "CSV 包含每日赚到金额、加班和计算用时薪等敏感信息，但不含原始键鼠内容。文件只写入你选定的位置，且不会覆盖已有文件。继续吗？";
   if (!confirm(warning)) return;
   try {
-    var fso = new ActiveXObject("Scripting.FileSystemObject"), shell = new ActiveXObject("WScript.Shell");
+    var fso = getFso(), shell = getShell();
     var temp = fso.GetSpecialFolder(2).Path;
     exportDialogPath = temp + "\\WorkBankExportChoice-" + new Date().getTime() + "-" + Math.floor(Math.random() * 1000000) + ".result";
     exportDialogKind = kind;
@@ -3076,6 +3218,9 @@ window.onunload = function () {
   else if (exportDialogTimer) clearTimeout(exportDialogTimer);
   deletePath(pinResultPath);
   deletePath(chromeGatePath);
+  cachedFso = null;
+  cachedShell = null;
+  domElCache = {};
 };
 </script>
 </body>

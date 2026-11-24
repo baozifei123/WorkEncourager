@@ -128,8 +128,17 @@ public static class PetNativeTests
         DateTime watchdogNow = DateTime.UtcNow;
         if (WorkBankPet.AliveGrace(TimeSpan.FromSeconds(20)) != TimeSpan.FromSeconds(10))
             throw new Exception("A stalled pet timer must open a grace window");
+        if (WorkBankPet.AliveGrace(TimeSpan.FromSeconds(-5)) != TimeSpan.FromSeconds(10))
+            throw new Exception("A backward clock jump must also open a grace window");
         if (WorkBankPet.AliveGrace(TimeSpan.FromMilliseconds(200)) != TimeSpan.Zero)
             throw new Exception("Normal pet ticks must not defer heartbeat checks");
+        if (WorkBankPet.ShouldCloseForMissingAlive(1) || WorkBankPet.ShouldCloseForMissingAlive(4) || !WorkBankPet.ShouldCloseForMissingAlive(5))
+            throw new Exception("A single transient missing alive check must not close the pet");
+        string atomicPath = Path.Combine(directory, "atomic.beat");
+        if (!WorkBankPet.WriteFileAtomic(atomicPath, "1000000000001") || File.ReadAllText(atomicPath) != "1000000000001" ||
+            !WorkBankPet.WriteFileAtomic(atomicPath, "1000000000002") || File.ReadAllText(atomicPath) != "1000000000002" ||
+            File.Exists(atomicPath + ".tmp"))
+            throw new Exception("Atomic file replacement must update content cleanly without leaving temporary files");
         if (!WorkBankPet.HeartbeatExpired(watchdogNow, watchdogNow.AddSeconds(-61), watchdogNow.AddSeconds(-1)))
             throw new Exception("A genuinely stale heartbeat should expire after the grace window");
         if (WorkBankPet.HeartbeatExpired(watchdogNow, watchdogNow.AddSeconds(-61), watchdogNow.AddSeconds(5)))
