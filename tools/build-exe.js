@@ -44,6 +44,11 @@ const embedded = [
   ['assets/skins/armored-whale/fight.png', 'armored-whale-fight.png']
 ];
 
+const compiledEmbedded = [
+  ['DesktopPet.cs', 'DesktopPet.exe', ['-target:winexe', '-platform:anycpu', '-optimize+', '-codepage:65001', '-main:WorkBankPet', '-r:System.Windows.Forms.dll', '-r:System.Drawing.dll']],
+  ['InputSampler.cs', 'InputSampler.exe', ['-target:winexe', '-platform:anycpu', '-optimize+', '-codepage:65001', '-main:WorkBankSampler']]
+];
+
 function findCompiler() {
   const windows = process.env.WINDIR || process.env.SystemRoot || 'C:\\Windows';
   const candidates = [
@@ -59,14 +64,29 @@ fs.rmSync(path.join(dist, '上班鼓励器.exe'), { force: true });
 fs.rmSync(path.join(dist, '上班鼓励器.exe.sha256'), { force: true });
 fs.mkdirSync(resources, { recursive: true });
 
+const csc = findCompiler();
 const digest = crypto.createHash('sha256');
 digest.update('workencourager-launcher-v1\0');
 digest.update(fs.readFileSync(launcher));
+const allResources = [];
 for (const [source, logical] of embedded) {
   const bytes = fs.readFileSync(path.join(root, source));
   fs.writeFileSync(path.join(resources, logical), bytes);
   digest.update(logical + '\0');
   digest.update(bytes);
+  allResources.push(logical);
+  console.log('EMBED ' + logical + ' ' + bytes.length);
+}
+for (const [source, logical, flags] of compiledEmbedded) {
+  const outPath = path.join(resources, logical);
+  const helper = spawnSync(csc, ['-nologo', ...flags, '-out:' + outPath, path.join(root, source)], { encoding: 'utf8' });
+  if (helper.stdout) process.stdout.write(helper.stdout);
+  if (helper.stderr) process.stderr.write(helper.stderr);
+  if (helper.status !== 0) throw new Error('编译 ' + logical + ' 失败，退出码 ' + helper.status);
+  const bytes = fs.readFileSync(outPath);
+  digest.update(logical + '\0');
+  digest.update(bytes);
+  allResources.push(logical);
   console.log('EMBED ' + logical + ' ' + bytes.length);
 }
 const buildId = digest.digest('hex').slice(0, 16);
@@ -81,12 +101,12 @@ const args = [
   '-nologo', '-target:winexe', '-platform:anycpu', '-optimize+', '-codepage:65001',
   '-win32icon:' + icon, '-r:System.Windows.Forms.dll', '-out:' + rawExe
 ];
-for (const [, logical] of embedded) {
+for (const logical of allResources) {
   args.push('-resource:' + path.join(resources, logical) + ',' + logical);
 }
 args.push(launcher, buildInfo);
 
-const compiler = spawnSync(findCompiler(), args, { encoding: 'utf8' });
+const compiler = spawnSync(csc, args, { encoding: 'utf8' });
 if (compiler.stdout) process.stdout.write(compiler.stdout);
 if (compiler.stderr) process.stderr.write(compiler.stderr);
 if (compiler.status !== 0) throw new Error('csc 编译失败，退出码 ' + compiler.status);

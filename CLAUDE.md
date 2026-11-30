@@ -23,8 +23,8 @@ Windows 专用的离线桌面宠物 + 工时银行。通过 `GetLastInputInfo` �
    - `<script id="bank-core">` 是纯业务逻辑：日金额、加班、月度汇总、周期范围、输入校验、休息提醒。不要在这里引入 DOM 或 ActiveX；`tests/workbank.test.js` 会把它单独放进 Node `vm` 执行。
    - 第二个 `<script>` 是 UI/控制器：渲染、设置、历史、导出、持久化和 PowerShell 桥接。`window.onload` 依次加载账本、启动桌宠，然后用 `setInterval(tick, 250)` 驱动采样与界面刷新。
    - HTA 通过 ActiveX（`Scripting.FileSystemObject`、`WScript.Shell`）读写文件和启动进程。
-2. `DesktopPet.cs` — C# WinForms 透明桌宠，由 HTA 用 PowerShell `Add-Type -Path` 在运行时编译，没有预编译 DLL/EXE。HTA 以隐藏的 STA PowerShell 进程启动它。主要类：`WorkBankPet`（分层透明窗口、托盘、WTS 锁屏事件、点击路由）、`PetNoticeBubble`（不抢焦点气泡）、`MiniInfoForm`（简要信息卡）。
-3. PowerShell 输入采样进程 — 另一个隐藏进程，用 `GetLastInputInfo` 每秒把时间戳样本写入 `%TEMP%`；HTA 的 `tick` 读取样本。程序关闭、休眠或采样中断期间不补算。
+2. `DesktopPet.cs` — C# WinForms 透明桌宠。构建单文件 EXE 时由 `tools/build-exe.js` 预编译为原生 `DesktopPet.exe` 并随启动器释放；HTA 优先直启同目录 `DesktopPet.exe`，仅在源码运行且缺失预编译 EXE 时回退隐藏的 STA PowerShell + `Add-Type -Path` 路径。主要类：`WorkBankPet`（分层透明窗口、托盘、WTS 锁屏事件、点击路由、右键外观子菜单）、`PetNoticeBubble`（不抢焦点气泡）、`MiniInfoForm`（简要信息卡）。
+3. `InputSampler.cs` — 轻量输入采样器，用 `GetLastInputInfo` 每秒把时间戳样本写入 `%TEMP%`；构建期预编译为原生 `InputSampler.exe` 随启动器释放，源码运行缺失时回退 PowerShell 采样进程。程序关闭、休眠或采样中断期间不补算。
 
 HTA 与桌宠通过 `%TEMP%` 下的临时文件通信：HTA 写 `*.alive`、`*.state`、`*.control`、`*.notices`；桌宠写 `*.ready`、`*.beat`、`*.events`、`*.pos`。双方都有看门狗，避免主窗口定时器短暂停摆时互相误判。
 
@@ -36,9 +36,9 @@ HTA 与桌宠通过 `%TEMP%` 下的临时文件通信：HTA 写 `*.alive`、`*.s
 
 ## 单文件 EXE 打包
 
-- `tools/build-exe.js` 把 HTA、`DesktopPet.cs`、README、角色说明和所有皮肤帧作为 csc 资源嵌入，计算 `BuildId`，再用 .NET Framework 编译器编译 `tools/Launcher.cs`。
+- `tools/build-exe.js` 把 HTA、`DesktopPet.cs`、README、角色说明和所有皮肤帧作为 csc 资源嵌入，同时在构建期预编译原生 `DesktopPet.exe` 与 `InputSampler.exe`（`compiledEmbedded`）一并嵌入，计算 `BuildId`，再用 .NET Framework 编译器编译 `tools/Launcher.cs`。
 - `tools/Launcher.cs` 把资源释放到 `%LOCALAPPDATA%\上班鼓励器`（或 `--data-dir` / `WORKENCOURAGER_DATA_DIR`），用命名互斥量保证单实例，可选导入旧账本，最后调用 `mshta.exe`。
-- 新增任何运行时素材时，必须同时加入 `tools/build-exe.js` 的 `embedded` 数组和 `tools/Launcher.cs` 的 `ResourceMap`；`tests/launcher.test.js` 会检查两份清单同步，并检查 HTA/桌宠引用的素材都已嵌入。
+- 新增任何运行时素材时，必须同时加入 `tools/build-exe.js` 的 `embedded`（或 `compiledEmbedded`）数组和 `tools/Launcher.cs` 的 `ResourceMap`；`tests/launcher.test.js` 会检查两份清单同步，并检查 HTA/桌宠引用的素材都已嵌入。
 
 ## 素材与皮肤
 

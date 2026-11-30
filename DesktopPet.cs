@@ -1119,6 +1119,25 @@ public sealed class WorkBankPet : Form
         try { if (File.Exists(path)) File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
     }
 
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if (args == null || args.Length < 13)
+        {
+            if (args != null && args.Length > 5)
+            {
+                try { WriteFile(args[5], "error"); } catch (Exception) { }
+            }
+            return 1;
+        }
+        bool onTop = args[10] == "1" || String.Equals(args[10], "true", StringComparison.OrdinalIgnoreCase);
+        int initialX, initialY;
+        if (!Int32.TryParse(args[11], NumberStyles.Integer, CultureInfo.InvariantCulture, out initialX)) initialX = Int32.MinValue;
+        if (!Int32.TryParse(args[12], NumberStyles.Integer, CultureInfo.InvariantCulture, out initialY)) initialY = Int32.MinValue;
+        Run(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], args[8], args[9], onTop, initialX, initialY);
+        return 0;
+    }
+
     public static void Run(string parentTitle, string imageDirectory, string alive, string state, string beat,
         string ready, string control, string notices, string events, string positions, bool onTop, int initialX, int initialY)
     {

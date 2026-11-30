@@ -26,10 +26,17 @@ function launcherMap() {
 function buildMap() {
   const block = build.match(/const embedded = \[([\s\S]*?)\];/);
   assert.ok(block, 'build-exe.js must declare the embedded list');
-  return [...block[1].matchAll(/\['([^']+)',\s*'([^']+)'\]/g)].map(match => ({
+  const entries = [...block[1].matchAll(/\['([^']+)',\s*'([^']+)'\]/g)].map(match => ({
     source: match[1],
-    logical: match[2]
+    logical: match[2],
+    target: match[1]
   }));
+  const compiledBlock = build.match(/const compiledEmbedded = \[([\s\S]*?)\r?\n\];/);
+  assert.ok(compiledBlock, 'build-exe.js must declare the compiledEmbedded list');
+  for (const match of compiledBlock[1].matchAll(/^\s*\['([^']+)',\s*'([^']+)',\s*\[/gm)) {
+    entries.push({ source: match[1], logical: match[2], target: match[2] });
+  }
+  return entries;
 }
 
 test('the launcher embeds every runtime asset and both resource lists stay in sync', () => {
@@ -38,7 +45,7 @@ test('the launcher embeds every runtime asset and both resource lists stay in sy
   for (const entry of sources) {
     const target = targets.find(item => item.logical === entry.logical);
     assert.ok(target, 'Launcher.cs is missing a target for ' + entry.logical);
-    assert.equal(target.target, entry.source, 'resource target must match its source path: ' + entry.logical);
+    assert.equal(target.target, entry.target, 'resource target must match its target path: ' + entry.logical);
     assert.ok(fs.existsSync(path.join(root, entry.source)), 'missing embedded source ' + entry.source);
   }
 
@@ -75,6 +82,37 @@ test('Windows launcher restores a work bank hidden in the tray', { skip: !native
     assert.equal(result.status, 0, result.stdout + result.stderr);
     if (result.stdout.includes('SKIP:')) t.skip('an existing work bank window must not be disturbed');
     else assert.match(result.stdout, /Hidden work bank activation passed/);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('precompiled native InputSampler.exe writes valid idle samples and exits when alive file disappears', { skip: !nativeAvailable }, async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'workbank-sampler-test-'));
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  try {
+    const samplerExe = path.join(directory, 'InputSampler.exe');
+    const compiled = spawnSync(csc, [
+      '/nologo', '/target:winexe', '/main:WorkBankSampler',
+      '/out:' + samplerExe, path.join(root, 'InputSampler.cs')
+    ], { encoding: 'utf8', timeout: 30000 });
+    assert.equal(compiled.status, 0, compiled.stdout + compiled.stderr);
+    const alive = path.join(directory, 'test.alive');
+    const sample = path.join(directory, 'test.sample');
+    fs.writeFileSync(alive, 'alive', 'ascii');
+    const { spawn } = require('node:child_process');
+    const child = spawn(samplerExe, [alive, sample], { stdio: 'ignore' });
+    const exitPromise = new Promise(resolve => child.once('exit', code => resolve(code)));
+    const deadline = Date.now() + 5000;
+    while (!fs.existsSync(sample) && Date.now() < deadline) await sleep(50);
+    assert.ok(fs.existsSync(sample), 'native sampler must produce a sample file promptly');
+    const content = fs.readFileSync(sample, 'ascii').trim();
+    assert.match(content, /^\d{12,16}\|\d+$/, 'sample must follow <utcEpochMs>|<idleMs>');
+    fs.unlinkSync(alive);
+    const exitCode = await Promise.race([exitPromise, sleep(4000).then(() => 'timeout')]);
+    if (exitCode === 'timeout') { try { child.kill(); } catch (e) {} }
+    assert.equal(exitCode, 0, 'native sampler must exit cleanly once alive file is removed');
+    assert.equal(fs.existsSync(sample), false, 'native sampler must clean up its sample file on exit');
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

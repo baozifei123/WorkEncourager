@@ -24,6 +24,8 @@ internal static class Launcher
     {
         { "WorkEncourager.hta", "上班鼓励器.hta" },
         { "DesktopPet.cs", "DesktopPet.cs" },
+        { "DesktopPet.exe", "DesktopPet.exe" },
+        { "InputSampler.exe", "InputSampler.exe" },
         { "README.md", "README.md" },
         { "character-design.md", @"assets\character-design.md" },
         { "whale-character.png", @"assets\whale-character.png" },

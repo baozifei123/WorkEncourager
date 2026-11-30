@@ -1578,8 +1578,9 @@ function saveBank() {
   }
 }
 
-/* PowerShell 命令中的路径和窗口标题使用单引号转义。 */
+/* PowerShell 命令中的路径和窗口标题使用单引号转义；原生命令行参数使用双引号转义。 */
 function psQuote(value) { return "'" + value.replace(/'/g, "''") + "'"; }
+function cmdQuote(value) { return '"' + String(value).replace(/"/g, '\\"') + '"'; }
 
 /* 临时唯一标题用于只定位当前 HTA 窗口；确认系统置顶成功后才更新按钮。 */
 function pinCommand(title, desired, resultPath) {
@@ -1658,6 +1659,15 @@ function requestPin(desired, remember) {
 }
 
 /* 桌宠与主窗口仅通过临时文件交换展示状态、位置和操作。 */
+function petNativeCommand(exePath, title, x, y) {
+  var args = [
+    cmdQuote(title), cmdQuote(appPath("assets")), cmdQuote(petAlivePath), cmdQuote(petStatePath),
+    cmdQuote(petBeatPath), cmdQuote(petReadyPath), cmdQuote(petControlPath),
+    cmdQuote(petNoticeDirectory), cmdQuote(petEventsPath), cmdQuote(petPosPath),
+    petTopMost ? "1" : "0", String(x), String(y)
+  ];
+  return cmdQuote(exePath) + " " + args.join(" ");
+}
 function petLaunchCommand(title, x, y) {
   var args = [psQuote(title), psQuote(appPath("assets")), psQuote(petAlivePath), psQuote(petStatePath),
     psQuote(petBeatPath), psQuote(petReadyPath), psQuote(petControlPath), psQuote(petNoticeDirectory),
@@ -1952,9 +1962,14 @@ function startPet() {
     writePetState();
     var petX = petPositionX !== null ? petPositionX : -2147483648;
     var petY = petPositionY !== null ? petPositionY : -2147483648;
-    var exe = shell.ExpandEnvironmentStrings("%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
-    var command = petLaunchCommand(petTargetTitle, petX, petY);
-    shell.Run('"' + exe + '" -NoLogo -NoProfile -NonInteractive -Sta -WindowStyle Hidden -Command "' + command + '"', 0, false);
+    var nativePet = appPath("DesktopPet.exe");
+    if (fso.FileExists(nativePet)) {
+      shell.Run(petNativeCommand(nativePet, petTargetTitle, petX, petY), 0, false);
+    } else {
+      var exe = shell.ExpandEnvironmentStrings("%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+      var command = petLaunchCommand(petTargetTitle, petX, petY);
+      shell.Run('"' + exe + '" -NoLogo -NoProfile -NonInteractive -Sta -WindowStyle Hidden -Command "' + command + '"', 0, false);
+    }
     showPetStatus("");
     return true;
   } catch (e) {
@@ -2126,9 +2141,14 @@ function startMonitor() {
     alivePath = temp + "\\" + token + ".alive";
     samplePath = temp + "\\" + token + ".sample";
     if (!writePath(alivePath, "alive", false)) throw new Error("heartbeat failed");
-    var exe = shell.ExpandEnvironmentStrings("%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
-    var script = workerCommand(alivePath, samplePath);
-    shell.Run('"' + exe + '" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "' + script + '"', 0, false);
+    var nativeSampler = appPath("InputSampler.exe");
+    if (fso.FileExists(nativeSampler)) {
+      shell.Run(cmdQuote(nativeSampler) + " " + cmdQuote(alivePath) + " " + cmdQuote(samplePath), 0, false);
+    } else {
+      var exe = shell.ExpandEnvironmentStrings("%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+      var script = workerCommand(alivePath, samplePath);
+      shell.Run('"' + exe + '" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command "' + script + '"', 0, false);
+    }
     monitorStarted = new Date().getTime();
     lastHeartbeat = monitorStarted;
     monitorReady = false;

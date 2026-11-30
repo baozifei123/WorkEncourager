@@ -2265,3 +2265,25 @@ test('capped workdays and active rest days switch to live overtime timer, reward
   assert.match(restParts[8], /^休息日 · 看一集剧/);
 });
 
+test('HTA prefers precompiled DesktopPet.exe and InputSampler.exe and falls back to PowerShell when absent', () => {
+  const nativeEnv = runtime(), nativeApp = nativeEnv.context;
+  nativeApp.bank.settings = { ...settings };
+  const petExe = nativeApp.appPath('DesktopPet.exe');
+  const samplerExe = nativeApp.appPath('InputSampler.exe');
+  nativeEnv.files[petExe] = 'exe';
+  nativeEnv.files[samplerExe] = 'exe';
+  assert.equal(nativeApp.startPet(), true);
+  assert.equal(nativeApp.startMonitor(), true);
+  assert.match(nativeEnv.commands[0], /DesktopPet\.exe"/);
+  assert.doesNotMatch(nativeEnv.commands[0], /powershell\.exe/i);
+  assert.match(nativeEnv.commands[1], /InputSampler\.exe"/);
+  assert.doesNotMatch(nativeEnv.commands[1], /powershell\.exe/i);
+
+  const fallbackEnv = runtime(), fallbackApp = fallbackEnv.context;
+  fallbackApp.bank.settings = { ...settings };
+  assert.equal(fallbackApp.startPet(), true);
+  assert.equal(fallbackApp.startMonitor(), true);
+  assert.match(fallbackEnv.commands[0], /powershell\.exe.*DesktopPet\.cs/i);
+  assert.match(fallbackEnv.commands[1], /powershell\.exe.*WorkBankIdle/i);
+});
+
