@@ -195,11 +195,13 @@ test('rest reminders count only valid active time and never emit a burst', () =>
   assert.equal(core.bankReminderSnoozeProgress(900, 901), 0);
 });
 
-test('three-state privacy formatting hides higher digits with four fixed stars and migrates legacy settings', () => {
-  assert.equal(core.bankFormatMoney(0, 4, 'partial'), '¥ ****0.0000');
-  assert.equal(core.bankFormatMoney(5.3712, 4, 'partial'), '¥ ****5.3712');
-  assert.equal(core.bankFormatMoney(248.3712, 4, 'partial'), '¥ ****8.3712');
-  assert.equal(core.bankFormatMoney(12345.67, 2, 'partial'), '¥ ****5.67');
+test('three-state privacy formatting hides higher digits with a single ellipsis and migrates legacy settings', () => {
+  assert.equal(core.bankFormatMoney(0, 4, 'partial'), '¥ …00.0000');
+  assert.equal(core.bankFormatMoney(5.3712, 4, 'partial'), '¥ …05.3712');
+  assert.equal(core.bankFormatMoney(48.3712, 4, 'partial'), '¥ …48.3712');
+  assert.equal(core.bankFormatMoney(248.3712, 4, 'partial'), '¥ …48.3712');
+  assert.equal(core.bankFormatMoney(1248.37, 2, 'partial'), '¥ …48.37');
+  assert.equal(core.bankFormatMoney(12345.67, 2, 'partial'), '¥ …45.67');
   assert.equal(core.bankFormatMoney(248.3712, 4, 'full'), '¥ ****');
   assert.equal(core.bankFormatMoney(248.3712, 4, 'none'), '¥ 248.3712');
   assert.equal(core.bankFormatMoney(248.3712, 2, 'none'), '¥ 248.37');

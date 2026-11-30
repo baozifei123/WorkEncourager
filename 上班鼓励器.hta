@@ -686,7 +686,7 @@
       <div class="field"><label for="inPetSkin">桌宠外观</label><select id="inPetSkin"><option value="default">默认小鲸（动画）</option><option value="warm-assistant">暖色伪装（动画）</option><option value="armored-whale">紫翼伪装（动画）</option><option id="customSkinOption" value="custom">自定义图片（静态）</option></select><span class="hint">沿用 assets/custom-character.png；用户文件不会被覆盖。</span></div>
       <div class="field goal-field"><label for="inMiniMode">桌宠简要信息卡</label><select id="inMiniMode"><option value="always">收起卡片时常显</option><option value="hover">仅悬停桌宠时显示</option><option value="off">关闭</option></select><span class="hint">小卡上可一键切换常显/悬停；关闭时从小鲸右键菜单恢复。</span></div>
       <div class="field"><label for="inLockMode">Windows 锁屏时</label><select id="inLockMode"><option value="off">不自动暂停</option><option value="manual">暂停，解锁后手动继续</option><option value="auto">暂停，解锁后自动继续</option></select><span class="hint">需要小鲸的系统会话监测保持连接；监测不可用时停止记录。</span></div>
-      <div class="field"><label for="inMaskMode">启动默认显示金额</label><select id="inMaskMode"><option value="partial">半隐藏（¥ ****8.3712）</option><option value="full">全隐藏（¥ ****）</option><option value="none">显示完整金额</option></select><span class="hint">开机自启与手动打开共用；点击金额或按 Alt+M 循环切换。</span></div>
+      <div class="field"><label for="inMaskMode">启动默认显示金额</label><select id="inMaskMode"><option value="partial">半隐藏（¥ …48.3712）</option><option value="full">全隐藏（¥ ****）</option><option value="none">显示完整金额</option></select><span class="hint">开机自启与手动打开共用；点击金额或按 Alt+M 循环切换。</span></div>
       <div class="field"><label for="inMaskTimeout">显示金额后自动打码</label><select id="inMaskTimeout"><option value="0">关闭</option><option value="30">30 秒</option><option value="60">60 秒</option></select></div>
       <div class="field"><label for="inRestReminder">休息提醒</label><select id="inRestReminder"><option value="0">关闭</option><option value="45">累计活跃 45 分钟</option><option value="60">累计活跃 60 分钟</option><option value="90">累计活跃 90 分钟</option></select><span class="hint">只累计程序已记录的活跃时长；暂停或空闲时不增长。</span></div>
     </div>
@@ -1021,8 +1021,9 @@ function bankFormatMoney(amount, precision, mode) {
   var fixed = Math.max(0, Number(amount) || 0).toFixed(digits);
   if (current === "none") return "¥ " + fixed;
   var dot = fixed.indexOf(".");
-  var ones = dot > 0 ? fixed.charAt(dot - 1) : "0";
-  return "¥ ****" + ones + (dot >= 0 ? fixed.substring(dot) : "");
+  var intPart = dot >= 0 ? fixed.substring(0, dot) : fixed;
+  var tail2 = intPart.length >= 2 ? intPart.substring(intPart.length - 2) : ("0" + intPart);
+  return "¥ …" + tail2 + (dot >= 0 ? fixed.substring(dot) : "");
 }
 var DEFAULT_OVERTIME_REWARDS = [
   { name: "一杯奶茶", minutes: 30 },

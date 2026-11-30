@@ -61,7 +61,7 @@ public static class PetNativeTests
         if (!MiniInfoForm.Animates(MiniInfoForm.HeatBurn, true) || MiniInfoForm.Animates(MiniInfoForm.HeatBurn, false) ||
             !MiniInfoForm.Animates(MiniInfoForm.HeatFrozen, true) || MiniInfoForm.Animates(MiniInfoForm.HeatHot, true))
             throw new Exception("Only burning and frozen bars should animate, and only when motion is enabled");
-        if (MiniInfoForm.HeaderLabel("¥ ****8.3712", "2.00 / 8.00 小时") != "今日赚到" ||
+        if (MiniInfoForm.HeaderLabel("¥ …48.3712", "2.00 / 8.00 小时") != "今日赚到" ||
             MiniInfoForm.HeaderLabel("+00:37:18", "一杯奶茶 · 差 15 分钟") != "今日加班" ||
             MiniInfoForm.HeaderLabel("+01:20:00", "休息日 · 一顿夜宵 · 差 40 分钟") != "休息日")
             throw new Exception("Mini card header should switch to overtime or rest day during overtime timer mode");

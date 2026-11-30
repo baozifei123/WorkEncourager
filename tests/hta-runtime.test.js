@@ -421,7 +421,7 @@ test('history month view includes daily bars and separate manual totals', () => 
   assert.equal((elements.monthChart.innerHTML.match(/class='month-bar'/g) || []).length, 29);
   assert.match(elements.monthChart.innerHTML, /2024-02-10 活跃 02:00:00/);
   assert.match(elements.historyBody.innerHTML, /00:30:00/);
-  assert.match(elements.historyBody.innerHTML, /\*\*\*\*/);
+  assert.match(elements.historyBody.innerHTML, /¥ …91\.95/);
   app.moveHistoryMonth(-1);
   assert.equal(app.historySelectedMonth, '2024-01');
   assert.doesNotMatch(elements.historyBody.innerHTML, /2024-02-10/);
@@ -503,9 +503,9 @@ test('period summaries compare saved totals, mask earnings, and label empty cale
   assert.equal(elements.historyPeriodActive.innerText, '03:00:00');
   assert.equal(elements.historyPeriodOvertime.innerText, '00:00:00');
   assert.equal(elements.historyPeriodDays.innerText, '3 天');
-  assert.equal(elements.historyPeriodAmount.innerText, '¥ ****0.00');
-  assert.match(elements.historyPeriodAmount.attributes['aria-label'], /\*\*\*\*0\.00/);
-  assert.match(elements.historyBody.innerHTML, /¥ \*\*\*\*0\.00/);
+  assert.equal(elements.historyPeriodAmount.innerText, '¥ …40.00');
+  assert.match(elements.historyPeriodAmount.attributes['aria-label'], /…40\.00/);
+  assert.match(elements.historyBody.innerHTML, /¥ …40\.00/);
   assert.match(elements.historyPeriodComparison.innerText, /较上一周期 2024-01/);
   assert.match(elements.historyPeriodComparison.innerText, /¥ \*\*\*\* \/ ¥ \*\*\*\*/, 'period comparison amounts stay fully masked in partial mode');
   app.applyPrivacyState('full');
@@ -898,8 +898,8 @@ test('earnings labels describe estimates while CSV keeps its existing column nam
 
   app.masked = true;
   app.render(Date.now());
-  assert.match(elements.todayAmount.attributes['aria-label'], /^今日赚到 ¥ \*\*\*\*/);
-  assert.match(app.petTip(), /今日赚到 ¥ \*\*\*\*/);
+  assert.match(elements.todayAmount.attributes['aria-label'], /^今日赚到 ¥ …45\.9770/);
+  assert.match(app.petTip(), /今日赚到 ¥ …45\.9770/);
 });
 
 test('today uses four decimal places while monthly and receipt totals use two', () => {
@@ -970,19 +970,19 @@ test('masking applies to the card, tooltip, history and receipt', () => {
   app.bank.settings = settings;
   app.bank.days[app.bankDate(Date.now())] = sampleDay();
   app.render(Date.now());
-  assert.match(elements.todayAmount.innerText, /\*\*\*\*/);
-  assert.match(elements.bankCard.title, /\*\*\*\*/);
+  assert.match(elements.todayAmount.innerText, /¥ …45\.9770/);
+  assert.match(elements.bankCard.title, /¥ …45\.9770/);
   app.showHistory();
-  assert.match(elements.historyBody.innerHTML, /\*\*\*\*/);
+  assert.match(elements.historyBody.innerHTML, /¥ …45\.98/);
   app.signOff();
-  assert.match(elements.receiptAmount.innerText, /\*\*\*\*/);
+  assert.match(elements.receiptAmount.innerText, /¥ …45\.98/);
   app.masked = false;
   app.render(Date.now());
-  assert.doesNotMatch(elements.todayAmount.innerText, /\*\*\*\*/);
+  assert.doesNotMatch(elements.todayAmount.innerText, /[…*]/);
   app.showToast('sensitive');
   elements.btnPrivacy.onclick();
   assert.match(elements.toast.className, /hidden/);
-  assert.match(elements.todayAmount.innerText, /\*\*\*\*/);
+  assert.equal(elements.todayAmount.innerText, '¥ ****');
 });
 
 test('clicking the amount switches privacy everywhere without changing its default setting', () => {
@@ -993,7 +993,7 @@ test('clicking the amount switches privacy everywhere without changing its defau
   app.petRunning = true;
   app.petPanelVisible = false;
   app.render(Date.now());
-  assert.equal(elements.todayAmount.innerText, '¥ ****5.9770');
+  assert.equal(elements.todayAmount.innerText, '¥ …45.9770');
   elements.todayAmount.onclick();
   assert.equal(app.maskMode, 'none');
   assert.equal(app.masked, false);
@@ -1014,7 +1014,7 @@ test('clicking the amount switches privacy everywhere without changing its defau
   assert.equal(app.bank.settings.maskMode, 'partial');
   elements.btnPrivacy.onclick();
   assert.equal(app.maskMode, 'partial', 'the cycle returns from full to partial');
-  assert.equal(elements.todayAmount.innerText, '¥ ****5.9770');
+  assert.equal(elements.todayAmount.innerText, '¥ …45.9770');
   elements.btnPrivacy.onclick();
   assert.equal(app.maskMode, 'none', 'the existing privacy button shares the same cycle');
 });
@@ -1023,7 +1023,7 @@ test('window pinning is confirmed before its state is saved and can be undone', 
   const env = runtime(), app = env.context;
   app.bank.settings = { ...settings };
   app.render(Date.now());
-  assert.match(env.elements.todayAmount.innerText, /\*\*\*\*/);
+  assert.equal(env.elements.todayAmount.innerText, '¥ …00.0000');
   app.requestPin(true, true);
   assert.equal(app.pinPending, true);
   assert.equal(app.pinned, false);
@@ -1035,7 +1035,7 @@ test('window pinning is confirmed before its state is saved and can be undone', 
   assert.equal(app.bank.settings.alwaysOnTop, true);
   assert.equal(app.masked, true);
   app.render(Date.now());
-  assert.match(env.elements.todayAmount.innerText, /\*\*\*\*/);
+  assert.equal(env.elements.todayAmount.innerText, '¥ …00.0000');
   assert.equal(app.document.title, '上班鼓励器 · 工时银行');
   assert.equal(JSON.parse(env.files[app.appPath('workbank.json')]).settings.alwaysOnTop, true);
   app.requestPin(false, true);
@@ -1765,14 +1765,14 @@ test('the mini card privacy event and the monthly amount share the mask toggle',
   app.petControlPath = 'C:\\Temp\\control';
   app.petRunning = true;
   app.render(Date.now());
-  assert.match(elements.monthAmount.innerText, /\*\*\*\*/);
+  assert.equal(elements.monthAmount.innerText, '¥ …45.98');
   app.handlePetEvent('privacy');
   assert.equal(app.masked, false);
-  assert.match(elements.monthAmount.innerText, /45\.98/);
+  assert.equal(elements.monthAmount.innerText, '¥ 45.98');
   assert.equal(elements.monthAmount.attributes['aria-pressed'], 'false');
   elements.monthAmount.onclick();
   assert.equal(app.masked, true);
-  assert.match(elements.monthAmount.innerText, /\*\*\*\*/);
+  assert.equal(elements.monthAmount.innerText, '¥ ****');
   assert.equal(elements.monthAmount.attributes['aria-pressed'], 'true');
 });
 
@@ -2228,7 +2228,7 @@ test('capped workdays and active rest days switch to live overtime timer, reward
   app.render(now);
   assert.equal(elements.todayLabel.innerText, '今 日 加 班');
   assert.equal(elements.todayAmount.innerText, '加班 00:15:00');
-  assert.match(elements.todayCaption.innerText, /日参考已封顶 · ¥ \*\*\*\*\d\.\d{4}/);
+  assert.match(elements.todayCaption.innerText, /日参考已封顶 · ¥ …\d{2}\.\d{4}/);
   assert.match(elements.progressText.innerText, /一杯奶茶 · 50%/);
   assert.equal(elements.progressFill.style.width, '50%');
   assert.match(elements.energyMeter.className, /\bovertime\b/);
