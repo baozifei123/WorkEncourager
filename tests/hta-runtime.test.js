@@ -216,7 +216,7 @@ test('a failed first save can be retried without leaving half-applied settings',
   env.elements.inMonthHours.value = '174';
   env.elements.inDayHours.value = '8';
   env.elements.inEndTime.value = '18:00';
-  env.elements.inMask.checked = true;
+  env.elements.inMaskMode.value = 'full';
   env.elements.inAnnounce.checked = true;
   env.fso.failWrites = true;
   app.saveSettings();
@@ -319,7 +319,7 @@ test('custom goals are saved, restored and invalid entries warn', () => {
   env.elements.inMonthHours.value = '174';
   env.elements.inDayHours.value = '8';
   env.elements.inEndTime.value = '18:00';
-  env.elements.inMask.checked = true;
+  env.elements.inMaskMode.value = 'full';
   env.elements.inMotion.checked = true;
   env.elements.inMiniMode.value = 'always';
   env.elements.inGoals.value = '冰美式=19\n午饭=45\n电影=72';
@@ -332,7 +332,7 @@ test('custom goals are saved, restored and invalid entries warn', () => {
   env.elements.inMonthHours.value = '174';
   env.elements.inDayHours.value = '8';
   env.elements.inEndTime.value = '18:00';
-  env.elements.inMask.checked = true;
+  env.elements.inMaskMode.value = 'full';
   env.elements.inMotion.checked = true;
   env.elements.inMiniMode.value = 'always';
   env.elements.inGoals.value = '只有一行=10';
@@ -498,14 +498,19 @@ test('period summaries compare saved totals, mask earnings, and label empty cale
   app.bank.days['2024-02-29'] = { ...sampleDay(0), hourlyRate: 50 };
   app.historySelectedMonth = '2024-02';
   app.historyAnchorDate = '2024-02-29';
-  app.masked = true;
+  app.applyPrivacyState('partial');
   app.renderHistory();
   assert.equal(elements.historyPeriodActive.innerText, '03:00:00');
   assert.equal(elements.historyPeriodOvertime.innerText, '00:00:00');
   assert.equal(elements.historyPeriodDays.innerText, '3 天');
-  assert.equal(elements.historyPeriodAmount.innerText, '¥ ****');
-  assert.match(elements.historyPeriodAmount.attributes['aria-label'], /\*\*\*\*/);
+  assert.equal(elements.historyPeriodAmount.innerText, '¥ ****0.00');
+  assert.match(elements.historyPeriodAmount.attributes['aria-label'], /\*\*\*\*0\.00/);
+  assert.match(elements.historyBody.innerHTML, /¥ \*\*\*\*0\.00/);
   assert.match(elements.historyPeriodComparison.innerText, /较上一周期 2024-01/);
+  assert.match(elements.historyPeriodComparison.innerText, /¥ \*\*\*\* \/ ¥ \*\*\*\*/, 'period comparison amounts stay fully masked in partial mode');
+  app.applyPrivacyState('full');
+  app.renderHistory();
+  assert.equal(elements.historyPeriodAmount.innerText, '¥ ****');
   assert.match(elements.historyPeriodComparison.innerText, /¥ \*\*\*\* \/ ¥ \*\*\*\*/);
   assert.match(elements.activityCalendar.innerHTML, /2024-02-27，无记录/);
   assert.match(elements.activityCalendar.innerHTML, /2024-02-29，已记录，活跃工时 00:00:00/);
@@ -848,7 +853,7 @@ test('pet preferences chosen before first setup survive saving the initial setti
   elements.inMonthHours.value = '174';
   elements.inDayHours.value = '8';
   elements.inEndTime.value = '18:00';
-  elements.inMask.checked = true;
+  elements.inMaskMode.value = 'full';
   app.saveSettings();
   assert.equal(app.bank.settings.petX, 120);
   assert.equal(app.bank.settings.petY, 240);
@@ -978,14 +983,15 @@ test('masking applies to the card, tooltip, history and receipt', () => {
 
 test('clicking the amount switches privacy everywhere without changing its default setting', () => {
   const env = runtime(), app = env.context, elements = env.elements;
-  app.bank.settings = { ...settings, maskByDefault: true };
+  app.bank.settings = { ...settings, maskMode: 'partial', maskByDefault: true };
   app.bank.days[app.bankDate(Date.now())] = sampleDay();
   app.petStatePath = 'C:\\Temp\\state';
   app.petRunning = true;
   app.petPanelVisible = false;
   app.render(Date.now());
-  assert.match(elements.todayAmount.innerText, /\*\*\*\*/);
+  assert.equal(elements.todayAmount.innerText, '¥ ****5.9770');
   elements.todayAmount.onclick();
+  assert.equal(app.maskMode, 'none');
   assert.equal(app.masked, false);
   assert.match(elements.todayAmount.innerText, /45\.9770/);
   assert.match(env.files[app.petStatePath], /45\.9770/);
@@ -994,15 +1000,19 @@ test('clicking the amount switches privacy everywhere without changing its defau
   app.signOff();
   assert.doesNotMatch(elements.receiptAmount.innerText, /\*\*\*\*/);
   elements.todayAmount.onclick();
+  assert.equal(app.maskMode, 'full');
   assert.equal(app.masked, true);
-  assert.match(elements.todayAmount.innerText, /\*\*\*\*/);
-  assert.match(elements.receiptAmount.innerText, /\*\*\*\*/);
-  assert.match(elements.historyBody.innerHTML, /\*\*\*\*/);
-  assert.match(env.files[app.petStatePath], /\*\*\*\*/);
+  assert.equal(elements.todayAmount.innerText, '¥ ****');
+  assert.equal(elements.receiptAmount.innerText, '¥ ****');
+  assert.match(elements.historyBody.innerHTML, /¥ \*\*\*\*/);
+  assert.match(env.files[app.petStatePath], /\|¥ \*\*\*\*\|/);
   assert.equal(elements.todayAmount.attributes['aria-pressed'], 'true');
-  assert.equal(app.bank.settings.maskByDefault, true);
+  assert.equal(app.bank.settings.maskMode, 'partial');
   elements.btnPrivacy.onclick();
-  assert.equal(app.masked, false, 'the existing privacy button shares the same toggle');
+  assert.equal(app.maskMode, 'partial', 'the cycle returns from full to partial');
+  assert.equal(elements.todayAmount.innerText, '¥ ****5.9770');
+  elements.btnPrivacy.onclick();
+  assert.equal(app.maskMode, 'none', 'the existing privacy button shares the same cycle');
 });
 
 test('window pinning is confirmed before its state is saved and can be undone', () => {
@@ -1093,7 +1103,7 @@ test('settings updates revalue today but leave earlier days unchanged', () => {
   elements.inMonthHours.value = '200';
   elements.inDayHours.value = '6';
   elements.inEndTime.value = '17:00';
-  elements.inMask.checked = true;
+  elements.inMaskMode.value = 'full';
   elements.inAnnounce.checked = true;
   app.saveSettings();
   assert.equal(app.bank.days[today].hourlyRate, 50);
@@ -1375,7 +1385,7 @@ test('theme switches between deep sea and apron paper and persists', () => {
   env.elements.inMonthHours.value = '174';
   env.elements.inDayHours.value = '8';
   env.elements.inEndTime.value = '18:00';
-  env.elements.inMask.checked = true;
+  env.elements.inMaskMode.value = 'full';
   app.saveSettings();
   assert.equal(app.bank.settings.theme, 'cream');
   app.setTheme('deep', true);
@@ -1456,7 +1466,7 @@ test('each theme remembers the opacity edited in settings', () => {
   elements.inMonthHours.value = '174';
   elements.inDayHours.value = '8';
   elements.inEndTime.value = '18:00';
-  elements.inMask.checked = true;
+  elements.inMaskMode.value = 'full';
   app.saveSettings();
   assert.equal(app.bank.settings.theme, 'cream');
   assert.equal(app.bank.settings.themeAlpha.cream, 64);
@@ -1617,31 +1627,93 @@ test('lock monitoring failure fails closed instead of letting tracking continue 
 test('automatic masking hides all amount views without changing the saved default', () => {
   const env = runtime(), app = env.context, elements = env.elements;
   const boot = runtime();
-  boot.context.bank.settings = { ...settings, maskByDefault: false, maskTimeoutSeconds: 30 };
+  boot.context.bank.settings = { ...settings, maskMode: 'none', maskByDefault: false, maskTimeoutSeconds: 30 };
   assert.equal(boot.context.saveBank(), true);
   const reopened = runtime(boot.files), reopenedApp = reopened.context;
   reopenedApp.startPet = () => true;
   reopenedApp.window.onload();
-  assert.equal(reopenedApp.masked, false, 'the configured launch preference still applies');
-  assert.ok(Object.keys(reopened.timers).some(id => reopened.timers[id].delay === 30000), 'an unmasked launch arms its timer');
+  assert.equal(reopenedApp.maskMode, 'none', 'the configured launch preference still applies');
+  const openTimer = Object.keys(reopened.timers).map(Number).find(id => reopened.timers[id].delay === 30000);
+  assert.ok(openTimer, 'an unmasked launch arms its timer');
+  assert.equal(reopened.fireTimer(openTimer), true);
+  assert.equal(reopenedApp.maskMode, 'partial', 'unmasked default falls back to partial when timeout expires');
 
-  app.bank.settings = { ...settings, maskByDefault: true, maskTimeoutSeconds: 30 };
+  app.bank.settings = { ...settings, maskMode: 'full', maskByDefault: true, maskTimeoutSeconds: 30 };
   app.bank.days[app.bankDate(Date.now())] = sampleDay();
   app.petStatePath = 'C:\\Temp\\privacy-state';
   app.petRunning = true;
-  app.render(Date.now());
-  app.togglePrivacy();
-  assert.equal(app.masked, false);
+  app.applyPrivacyState('full');
+  app.applyPrivacyState('none');
+  assert.equal(app.maskMode, 'none');
   assert.match(elements.todayAmount.innerText, /45\.9770/);
   const timeout = Object.keys(env.timers).map(Number).find(id => env.timers[id].delay === 30000);
   assert.ok(timeout, 'showing the amount arms the selected timeout');
   assert.equal(env.fireTimer(timeout), true);
-  assert.equal(app.masked, true);
-  assert.match(elements.todayAmount.innerText, /\*\*\*\*/);
-  assert.match(elements.monthAmount.innerText, /\*\*\*\*/);
-  assert.equal(app.bank.settings.maskByDefault, true, 'the one-time timeout does not rewrite the default');
-  assert.match(env.files[app.petStatePath], /\*\*\*\*/);
+  assert.equal(app.maskMode, 'full');
+  assert.equal(elements.todayAmount.innerText, '¥ ****');
+  assert.equal(elements.monthAmount.innerText, '¥ ****');
+  assert.equal(app.bank.settings.maskMode, 'full', 'the one-time timeout does not rewrite the default');
+  assert.match(env.files[app.petStatePath], /\|¥ \*\*\*\*\|/);
   assert.equal(Object.keys(env.timers).some(id => env.timers[id].delay === 30000), false);
+});
+
+test('startup privacy migrates legacy ledgers conservatively and startHidden controls initial collapse', () => {
+  const legacyFull = runtime();
+  legacyFull.context.bank.settings = { ...settings, maskByDefault: true };
+  assert.equal(legacyFull.context.saveBank(), true);
+  const loadedFull = runtime(legacyFull.files);
+  loadedFull.context.loadBank();
+  assert.equal(loadedFull.context.maskMode, 'full');
+
+  const legacyOpen = runtime();
+  legacyOpen.context.bank.settings = { ...settings, maskByDefault: false };
+  assert.equal(legacyOpen.context.saveBank(), true);
+  const loadedOpen = runtime(legacyOpen.files);
+  loadedOpen.context.loadBank();
+  assert.equal(loadedOpen.context.maskMode, 'none');
+
+  const fresh = runtime();
+  fresh.context.loadBank();
+  assert.equal(fresh.context.maskMode, 'partial', 'fresh installs start in partial mode');
+
+  const keepOpen = runtime(), keepApp = keepOpen.context;
+  keepApp.bank.settings = { ...settings, startHidden: false };
+  keepApp.startPet();
+  keepOpen.files[keepApp.petReadyPath] = 'ready|555';
+  keepOpen.files[keepApp.petBeatPath] = String(Date.now());
+  keepApp.petTick();
+  assert.equal(keepApp.petPanelVisible, true);
+  assert.equal(keepOpen.files[keepApp.petControlPath], 'show');
+
+  const autoHide = runtime(), hideApp = autoHide.context;
+  hideApp.bank.settings = { ...settings, startHidden: true };
+  hideApp.startPet();
+  autoHide.files[hideApp.petReadyPath] = 'ready|556';
+  autoHide.files[hideApp.petBeatPath] = String(Date.now());
+  hideApp.petTick();
+  assert.equal(hideApp.petPanelVisible, false);
+  assert.equal(autoHide.files[hideApp.petControlPath], 'hide');
+});
+
+test('pet skin menu events update and persist skin selection while rejecting missing custom images', () => {
+  const env = runtime(), app = env.context;
+  const savedPath = app.appPath('workbank.json');
+  app.bank.settings = { ...settings, petSkin: 'default' };
+  app.petStatePath = 'C:\\Temp\\skin-state';
+  app.petRunning = true;
+  app.handlePetEvent('skin|warm-assistant');
+  assert.equal(app.bank.settings.petSkin, 'warm-assistant');
+  assert.equal(env.files[app.petStatePath].split('|').pop(), 'skin=warm-assistant');
+  assert.equal(JSON.parse(env.files[savedPath]).settings.petSkin, 'warm-assistant');
+
+  app.handlePetEvent('skin|custom');
+  assert.equal(app.bank.settings.petSkin, 'warm-assistant', 'missing custom image is rejected');
+  assert.match(env.elements.toast.innerText, /custom-character\.png/);
+
+  env.files[app.appPath('assets\\custom-character.png')] = 'png-bytes';
+  app.handlePetEvent('skin|custom');
+  assert.equal(app.bank.settings.petSkin, 'custom');
+  assert.equal(env.files[app.petStatePath].split('|').pop(), 'skin=custom');
 });
 
 test('rest reminders use sampled active time, repeat at one interval, and reset when disabled', () => {
@@ -1757,7 +1829,7 @@ test('mini info modes migrate old settings and persist', () => {
   env.elements.inMonthHours.value = '174';
   env.elements.inDayHours.value = '8';
   env.elements.inEndTime.value = '18:00';
-  env.elements.inMask.checked = true;
+  env.elements.inMaskMode.value = 'full';
   env.elements.inMotion.checked = true;
   env.elements.inMiniMode.value = 'off';
   app.saveSettings();
@@ -1775,11 +1847,11 @@ test('mini info modes migrate old settings and persist', () => {
 
 test('pet state carries panel visibility, mini progress and a masked tooltip', () => {
   const env = runtime(), app = env.context;
-  app.bank.settings = { ...settings };
+  app.bank.settings = { ...settings, maskMode: 'full', maskByDefault: true };
   app.tracking = true;
   app.monitorReady = true;
   app.monitorIdle = false;
-  app.masked = true;
+  app.applyPrivacyState('full');
   app.petStatePath = 'C:\\Temp\\state';
   app.petRunning = true;
   app.petPanelVisible = true;

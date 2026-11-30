@@ -685,12 +685,13 @@
       <div class="field"><label for="inPetSkin">桌宠外观</label><select id="inPetSkin"><option value="default">默认小鲸（动画）</option><option value="warm-assistant">暖色伪装（动画）</option><option value="armored-whale">紫翼伪装（动画）</option><option id="customSkinOption" value="custom">自定义图片（静态）</option></select><span class="hint">沿用 assets/custom-character.png；用户文件不会被覆盖。</span></div>
       <div class="field goal-field"><label for="inMiniMode">桌宠简要信息卡</label><select id="inMiniMode"><option value="always">收起卡片时常显</option><option value="hover">仅悬停桌宠时显示</option><option value="off">关闭</option></select><span class="hint">小卡上可一键切换常显/悬停；关闭时从小鲸右键菜单恢复。</span></div>
       <div class="field"><label for="inLockMode">Windows 锁屏时</label><select id="inLockMode"><option value="off">不自动暂停</option><option value="manual">暂停，解锁后手动继续</option><option value="auto">暂停，解锁后自动继续</option></select><span class="hint">需要小鲸的系统会话监测保持连接；监测不可用时停止记录。</span></div>
+      <div class="field"><label for="inMaskMode">启动默认显示金额</label><select id="inMaskMode"><option value="partial">半隐藏（¥ ****8.3712）</option><option value="full">全隐藏（¥ ****）</option><option value="none">显示完整金额</option></select><span class="hint">开机自启与手动打开共用；点击金额或按 Alt+M 循环切换。</span></div>
       <div class="field"><label for="inMaskTimeout">显示金额后自动打码</label><select id="inMaskTimeout"><option value="0">关闭</option><option value="30">30 秒</option><option value="60">60 秒</option></select></div>
       <div class="field"><label for="inRestReminder">休息提醒</label><select id="inRestReminder"><option value="0">关闭</option><option value="45">累计活跃 45 分钟</option><option value="60">累计活跃 60 分钟</option><option value="90">累计活跃 90 分钟</option></select><span class="hint">只累计程序已记录的活跃时长；暂停或空闲时不增长。</span></div>
     </div>
     <label class="check"><input id="inAutoLaunch" type="checkbox">登录 Windows 后启动程序（默认关闭；不代表自动开始记录）</label>
+    <label class="check"><input id="inStartHidden" type="checkbox">启动后自动收起主卡片，仅留桌宠（首次配置或异常时保持显示）</label>
     <label class="check"><input id="showSalary" type="checkbox">在此处显示输入的月薪</label>
-    <label class="check"><input id="inMask" type="checkbox" checked>每次打开时默认隐藏金额</label>
     <label class="check"><input id="inAnnounce" type="checkbox" checked>记录时在整点显示提醒</label>
     <label class="check"><input id="inMotion" type="checkbox" checked>启用火焰与小鲸动画</label>
     <label class="check"><input id="inAutoStart" type="checkbox">打开程序后自动开始记录（不补算关闭期间）</label>
@@ -998,12 +999,41 @@ function activePetSkin() {
   if (cachedPetSkin === null) cachedPetSkin = bankPetSkin(bank.settings, bankHasCustomPetImage());
   return cachedPetSkin;
 }
+function bankValidMaskMode(value) {
+  return value === "full" || value === "partial" || value === "none";
+}
+function bankDefaultMaskMode(settings) {
+  if (!settings) return "partial";
+  if (bankValidMaskMode(settings.maskMode)) return settings.maskMode;
+  return settings.maskByDefault === false ? "none" : "full";
+}
+function bankNextMaskMode(mode) {
+  return mode === "partial" ? "none" : (mode === "none" ? "full" : "partial");
+}
+function bankAutoMaskTarget(settings) {
+  return bankDefaultMaskMode(settings) === "full" ? "full" : "partial";
+}
+function bankFormatMoney(amount, precision, mode) {
+  var current = bankValidMaskMode(mode) ? mode : "full";
+  if (current === "full") return "¥ ****";
+  var digits = precision === 4 ? 4 : 2;
+  var fixed = Math.max(0, Number(amount) || 0).toFixed(digits);
+  if (current === "none") return "¥ " + fixed;
+  var dot = fixed.indexOf(".");
+  var ones = dot > 0 ? fixed.charAt(dot - 1) : "0";
+  return "¥ ****" + ones + (dot >= 0 ? fixed.substring(dot) : "");
+}
+function bankStartHidden(settings) {
+  return settings && typeof settings.startHidden === "boolean" ? settings.startHidden : true;
+}
 function bankValidSettings(s) {
   return !!s && typeof s.salary === "number" && isFinite(s.salary) && s.salary > 0 && s.salary <= 1000000000 &&
     typeof s.monthHours === "number" && isFinite(s.monthHours) && s.monthHours > 0 && s.monthHours <= 744 &&
     typeof s.dayHours === "number" && isFinite(s.dayHours) && s.dayHours > 0 && s.dayHours <= 24 &&
     typeof s.endTime === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(s.endTime) && bankValidPlanFields(s) &&
     (typeof s.petSkin === "undefined" || bankValidPetSkin(s.petSkin)) &&
+    (typeof s.maskMode === "undefined" || bankValidMaskMode(s.maskMode)) &&
+    (typeof s.startHidden === "undefined" || typeof s.startHidden === "boolean") &&
     (typeof s.autoLaunch === "undefined" || typeof s.autoLaunch === "boolean") &&
     (typeof s.lockMode === "undefined" || s.lockMode === "off" || s.lockMode === "manual" || s.lockMode === "auto") &&
     (typeof s.maskTimeoutSeconds === "undefined" || s.maskTimeoutSeconds === 0 || s.maskTimeoutSeconds === 30 || s.maskTimeoutSeconds === 60) &&
@@ -1046,7 +1076,7 @@ var PET_BEAT_TIMEOUT = 30000, PET_STALL_GAP = 3000, PET_STALL_GRACE = 15000;
 var FIGHT_OVERTIME_SECONDS = 2 * 3600;
 var bank = { version: 1, settings: null, days: {} };
 var cachedPetSkin = null;
-var masked = true, tracking = false, signedOff = false, fatalStorage = false;
+var maskMode = "partial", masked = true, tracking = false, signedOff = false, fatalStorage = false;
 var mainValid = false, storageProblem = "", recovered = false, dirty = false;
 var lastTick = 0, previousInput = null, lastHeartbeat = 0, lastSave = 0;
 var monitorStarted = 0, monitorReady = false, monitorIdle = false;
@@ -1124,7 +1154,11 @@ function setStyle(el, key, prop, value) {
   el.style[prop] = value;
 }
 function pad(n) { return (n < 10 ? "0" : "") + n; }
-function money(n, precision) { return masked ? "¥ ****" : "¥ " + Math.max(0, n).toFixed(precision === 4 ? 4 : 2); }
+function effectiveMaskMode() {
+  if (!masked) return "none";
+  return maskMode === "none" ? "full" : maskMode;
+}
+function money(n, precision) { return bankFormatMoney(n, precision, effectiveMaskMode()); }
 function duration(seconds) {
   seconds = Math.floor(Math.max(0, seconds));
   return pad(Math.floor(seconds / 3600)) + ":" + pad(Math.floor(seconds % 3600 / 60)) + ":" + pad(seconds % 60);
@@ -1444,7 +1478,8 @@ function loadBank() {
     }
     bank = data;
     cachedPetSkin = null;
-    masked = !bank.settings || bank.settings.maskByDefault !== false;
+    maskMode = bankDefaultMaskMode(bank.settings);
+    masked = maskMode !== "none";
     theme = normalizeTheme(bank.settings && bank.settings.theme);
     pendingTheme = theme;
     savedThemeAlpha = bankThemeAlpha(bank.settings);
@@ -1748,6 +1783,22 @@ function applyMiniMode(value) {
   if (!tracking && !saveBank()) showToast("简要信息卡模式未能保存，请检查目录权限。");
   writePetState();
 }
+function applyPetSkin(skinId) {
+  if (!bankValidPetSkin(skinId)) return;
+  if (skinId === "custom" && !bankHasCustomPetImage()) {
+    showToast("未找到 assets\\custom-character.png，无法切换到自定义图片。");
+    return;
+  }
+  if (!bank.settings) { showToast("请先设置班表，再切换桌宠外观。"); return; }
+  var resolved = bankPetSkin({ petSkin: skinId }, bankHasCustomPetImage());
+  bank.settings.petSkin = resolved;
+  cachedPetSkin = resolved;
+  if ($id("inPetSkin")) $id("inPetSkin").value = resolved;
+  dirty = true;
+  petLastState = "";
+  if (!tracking && !saveBank()) showToast("桌宠外观未能保存，请检查目录权限。");
+  writePetState();
+}
 function handleSessionEvent(value) {
   var mode = bankLockMode(bank.settings);
   if (value === "session-ready|1") {
@@ -1857,6 +1908,8 @@ function handlePetEvent(value) {
     togglePrivacy();
   } else if (value === "mini-mode|always" || value === "mini-mode|hover" || value === "mini-mode|off") {
     applyMiniMode(value.substring("mini-mode|".length));
+  } else if (value && value.indexOf("skin|") === 0) {
+    applyPetSkin(value.substring("skin|".length));
   } else if (value === "rest-snooze") {
     snoozeRestReminder();
   } else if (value === "session-ready|1" || value === "session-ready|0" || value === "session|locked" || value === "session|unlocked") {
@@ -1934,7 +1987,7 @@ function petTick(stallDetected) {
       renderPin();
       applyWindowChrome();
       showPetStatus("");
-      var keepVisible = !!fatalStorage || !bank.settings;
+      var keepVisible = !!fatalStorage || !bank.settings || !bankStartHidden(bank.settings);
       petPanelVisible = keepVisible;
       applyTheme();
       if (keepVisible) showPanelNearPet();
@@ -2288,7 +2341,10 @@ function render(now) {
   setClass(status, "status", statusClass);
   text("status", stateText);
   text("dateText", bankDate(now));
-  var todayMoney = money(bankDayAmount(day), 4), privacyTitle = masked ? "点击显示金额" : "点击隐藏金额", pressed = masked ? "true" : "false";
+  var currentMask = effectiveMaskMode();
+  var todayMoney = money(bankDayAmount(day), 4);
+  var privacyTitle = currentMask === "partial" ? "点击显示完整金额" : (currentMask === "none" ? "点击全隐藏金额" : "点击切换半隐藏金额");
+  var pressed = currentMask === "none" ? "false" : "true";
   var todayAmountEl = $id("todayAmount");
   text("todayAmount", todayMoney);
   setTitle(todayAmountEl, "todayAmount", privacyTitle);
@@ -2322,7 +2378,7 @@ function render(now) {
   text("monthOvertime", duration(month.overtimeSeconds));
   text("leaveDetail", "折合 " + (month.overtimeSeconds / 28800).toFixed(1) + " 个标准日（仅供参考）");
   text("anchorText", goalText(day));
-  text("btnPrivacy", masked ? "显示金额" : "隐藏金额");
+  text("btnPrivacy", currentMask === "partial" ? "显示金额" : (currentMask === "none" ? "隐藏金额" : "半隐藏金额"));
   text("btnTrack", tracking ? "暂停记录" : "开始记录");
   setTitle($id("bankCard"), "bankCard", stateText + " · 活跃 " + duration(day.activeSeconds) + " · 今日赚到 " + todayMoney);
   var monitor = $id("monitorText");
@@ -2548,7 +2604,8 @@ function openSettings() {
   syncCalculationFields();
   renderDayOverrides();
   $id("inEndTime").value = s ? s.endTime : "18:00";
-  $id("inMask").checked = !s || s.maskByDefault !== false;
+  $id("inMaskMode").value = bankDefaultMaskMode(s);
+  $id("inStartHidden").checked = !!(s && bankStartHidden(s));
   $id("inAnnounce").checked = !s || s.announce !== false;
   $id("inMotion").checked = !s || s.motion !== false;
   $id("inMiniMode").value = bankMiniMode(s || {});
@@ -2573,11 +2630,13 @@ function saveSettings() {
   var alphaDraft = copyThemeAlpha(draftThemeAlpha);
   alphaDraft[chosenTheme] = pendingAlpha;
   var priorPlan = bank.settings, chosenMode = $id("inCalculationMode").value === "days" ? "days" : "hours";
+  var chosenMaskMode = bankValidMaskMode($id("inMaskMode").value) ? $id("inMaskMode").value : "partial";
   var settings = {
     salary: Number($id("inSalary").value), monthHours: chosenMode === "days" ? (priorPlan ? priorPlan.monthHours : 174) : Number($id("inMonthHours").value),
     dayHours: chosenMode === "days" ? (priorPlan ? priorPlan.dayHours : 8) : Number($id("inDayHours").value),
     calculationMode: chosenMode, endTime: $id("inEndTime").value.replace(/^\s+|\s+$/g, ""),
-    maskByDefault: $id("inMask").checked, announce: $id("inAnnounce").checked, motion: $id("inMotion").checked,
+    maskMode: chosenMaskMode, maskByDefault: chosenMaskMode !== "none", startHidden: $id("inStartHidden").checked,
+    announce: $id("inAnnounce").checked, motion: $id("inMotion").checked,
     miniMode: /^(always|hover|off)$/.test($id("inMiniMode").value) ? $id("inMiniMode").value : "always",
     miniInfo: $id("inMiniMode").value !== "off",
     petSkin: bankPetSkin({ petSkin: $id("inPetSkin").value }, bankHasCustomPetImage()),
@@ -2623,7 +2682,7 @@ function saveSettings() {
     return;
   }
   if (tracking) tick();
-  var previousSettings = bank.settings, previousMask = masked, previousDirty = dirty;
+  var previousSettings = bank.settings, previousMaskMode = maskMode, previousMask = masked, previousDirty = dirty;
   var todayKey = bankDate(new Date().getTime()), day = bank.days[todayKey];
   var snapshot = bankSnapshotForDate(settings, todayKey);
   if (!snapshot) { alert("本月计薪天数未设置；请填写后再保存。"); return; }
@@ -2641,11 +2700,13 @@ function saveSettings() {
   var previousDay = day ? JSON.parse(JSON.stringify(day)) : null;
   bank.settings = settings;
   if (day) applyDaySnapshot(day, snapshot);
-  masked = settings.maskByDefault;
+  maskMode = settings.maskMode;
+  masked = maskMode !== "none";
   dirty = true;
   if (!saveBank()) {
     bank.settings = previousSettings;
     if (day) bank.days[todayKey] = previousDay;
+    maskMode = previousMaskMode;
     masked = previousMask;
     dirty = previousDirty;
     if (autoLaunchChanged && !setWindowsAutostart(previousAutoLaunch)) showToast("记录保存失败，登录启动快捷方式也未能恢复；请检查 Windows 启动文件夹。");
@@ -2816,8 +2877,10 @@ function renderHistory() {
   text("historyPeriodStatus", totals.days ? "本期有 " + totals.days + " 天保存记录" : "本期暂无保存的活跃记录");
   var comparisonText = "暂无可比记录（上一周期没有已保存的活跃记录）";
   if (comparison.previous && comparison.previous.days > 0) {
+    var compareCurrentAmount = effectiveMaskMode() === "none" ? money(totals.amount) : "¥ ****";
+    var comparePrevAmount = effectiveMaskMode() === "none" ? money(comparison.previous.amount) : "¥ ****";
     comparisonText = "较上一周期 " + historyFormatRange(comparison.previousRange) + "：活跃工时 " + duration(totals.activeSeconds) + " / " + duration(comparison.previous.activeSeconds) +
-      "；加班 " + duration(totals.overtimeSeconds) + " / " + duration(comparison.previous.overtimeSeconds) + "；赚到 " + money(totals.amount) + " / " + money(comparison.previous.amount) +
+      "；加班 " + duration(totals.overtimeSeconds) + " / " + duration(comparison.previous.overtimeSeconds) + "；赚到 " + compareCurrentAmount + " / " + comparePrevAmount +
       "；记录天数 " + totals.days + " / " + comparison.previous.days + " 天";
   }
   text("historyPeriodComparison", comparisonText);
@@ -3070,20 +3133,22 @@ function scheduleAutomaticMask() {
   if (autoMaskTimer) clearTimeout(autoMaskTimer);
   autoMaskTimer = null;
   var seconds = bankMaskTimeout(bank.settings);
-  if (masked || !seconds) return;
+  if (effectiveMaskMode() !== "none" || !seconds) return;
   autoMaskTimer = setTimeout(function () {
     autoMaskTimer = null;
-    if (!masked) applyPrivacyState(true);
+    if (effectiveMaskMode() === "none") applyPrivacyState(bankAutoMaskTarget(bank.settings));
   }, seconds * 1000);
 }
 function applyPrivacyState(value) {
-  masked = !!value;
+  var nextMode = bankValidMaskMode(value) ? value : (value ? "full" : "none");
+  maskMode = nextMode;
+  masked = nextMode !== "none";
   if (masked) $id("toast").className = "toast hidden";
   refreshPrivacyViews();
   scheduleAutomaticMask();
 }
 function togglePrivacy() {
-  applyPrivacyState(!masked);
+  applyPrivacyState(bankNextMaskMode(effectiveMaskMode()));
 }
 $id("btnPrivacy").onclick = togglePrivacy;
 $id("todayAmount").onclick = togglePrivacy;

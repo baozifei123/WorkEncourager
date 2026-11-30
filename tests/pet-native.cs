@@ -604,8 +604,26 @@ public static class PetNativeTests
                 if (!tray.Visible || tray.Icon == null || menu.Items.Count != 2) throw new Exception("The pet must provide a tray icon and menu");
                 if (!IsWindowVisible(parent.Handle)) throw new Exception("The panel must stay visible until the pet is ready to receive commands");
 
+                Bitmap expectedTired = (Bitmap)typeof(WorkBankPet).GetField("tiredFrame", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pet);
+                Bitmap expectedNormal = (Bitmap)typeof(WorkBankPet).GetField("normalFrame", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pet);
+                if (!Object.ReferenceEquals(pet.FrameForPose("tired"), expectedTired) ||
+                    Object.ReferenceEquals(pet.FrameForPose("tired"), expectedNormal))
+                    throw new Exception("The tired pose must resolve to tiredFrame instead of normalFrame");
+
+                ToolStripMenuItem skinMenu = (ToolStripMenuItem)typeof(WorkBankPet).GetField("skinMenuItem", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pet);
+                ToolStripMenuItem skinWarm = (ToolStripMenuItem)typeof(WorkBankPet).GetField("skinWarmItem", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pet);
+                ToolStripMenuItem skinCustom = (ToolStripMenuItem)typeof(WorkBankPet).GetField("skinCustomItem", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(pet);
+                Invoke(pet, "UpdateSkinMenu");
+                if (skinMenu.DropDownItems.Count != 4 || skinCustom.Enabled || !skinCustom.Text.Contains("未放置文件"))
+                    throw new Exception("Skin menu should disable custom image with a clear hint when no file is present");
+                skinWarm.PerformClick();
+                AssertEvent(events, "skin|warm-assistant");
+
                 string customPath = Path.Combine(images, "custom-character.png");
                 SaveSolidPng(customPath, Color.Red);
+                Invoke(pet, "UpdateSkinMenu");
+                if (!skinCustom.Enabled || skinCustom.Text.Contains("未放置文件"))
+                    throw new Exception("Skin menu should enable custom image once custom-character.png exists");
                 byte[] customBefore = File.ReadAllBytes(customPath);
                 File.WriteAllText(state, "paused|1|0|1|0|deep|0|¥ ****||always|off|0|custom tip|skin=custom");
                 Invoke(pet, "ReadState");

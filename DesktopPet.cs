@@ -144,6 +144,11 @@ public sealed class WorkBankPet : Form
     private readonly ToolStripMenuItem miniAlwaysItem;
     private readonly ToolStripMenuItem miniHoverItem;
     private readonly ToolStripMenuItem miniOffItem;
+    private readonly ToolStripMenuItem skinMenuItem;
+    private readonly ToolStripMenuItem skinDefaultItem;
+    private readonly ToolStripMenuItem skinWarmItem;
+    private readonly ToolStripMenuItem skinArmoredItem;
+    private readonly ToolStripMenuItem skinCustomItem;
     private readonly ToolStripMenuItem restSnoozeItem;
     private readonly MiniInfoForm mini;
     private string currentState = "unconfigured";
@@ -221,9 +226,19 @@ public sealed class WorkBankPet : Form
         miniModeItem.DropDownItems.Add(miniHoverItem);
         miniModeItem.DropDownItems.Add(miniOffItem);
         menu.Items.Add(miniModeItem);
+        skinMenuItem = new ToolStripMenuItem("外观");
+        skinDefaultItem = new ToolStripMenuItem("默认小鲸", null, delegate { QueueEvent("skin|default"); });
+        skinWarmItem = new ToolStripMenuItem("暖色伪装", null, delegate { QueueEvent("skin|warm-assistant"); });
+        skinArmoredItem = new ToolStripMenuItem("紫翼伪装", null, delegate { QueueEvent("skin|armored-whale"); });
+        skinCustomItem = new ToolStripMenuItem("自定义图片（静态）", null, delegate { QueueEvent("skin|custom"); });
+        skinMenuItem.DropDownItems.Add(skinDefaultItem);
+        skinMenuItem.DropDownItems.Add(skinWarmItem);
+        skinMenuItem.DropDownItems.Add(skinArmoredItem);
+        skinMenuItem.DropDownItems.Add(skinCustomItem);
+        menu.Items.Add(skinMenuItem);
         restSnoozeItem = new ToolStripMenuItem("休息提醒稍后 15 分钟（累计活跃）", null, delegate { QueueEvent("rest-snooze"); });
         menu.Items.Add(restSnoozeItem);
-        menu.Opening += delegate { UpdateMiniModeMenu(); restSnoozeItem.Enabled = restReminderPending; };
+        menu.Opening += delegate { UpdateMiniModeMenu(); UpdateSkinMenu(); restSnoozeItem.Enabled = restReminderPending; };
         menu.Items.Add(new ToolStripSeparator());
         pinItem = new ToolStripMenuItem("小鲸窗口置顶", null, delegate { TogglePin(); });
         pinItem.Checked = onTop;
@@ -627,11 +642,7 @@ public sealed class WorkBankPet : Form
             if (motion && wanted == "normal" && tickCount % 25 == 0) wanted = "blink";
             if (wanted != shownFrame)
             {
-                Bitmap frame = wanted == "celebrate" ? celebrateFrame :
-                    (wanted == "fight" ? fightFrame : (wanted == "fight-raised" ? fightRaisedFrame :
-                    (wanted == "wave" ? waveFrame : (wanted == "working" ? workingFrame :
-                    (wanted == "sprint" ? sprintFrame : (wanted == "blink" ? blinkFrame : normalFrame))))));
-                if (DrawFrame(frame)) shownFrame = wanted;
+                if (DrawFrame(FrameForPose(wanted))) shownFrame = wanted;
             }
             UpdateMini();
             EnsureOnTop();
@@ -686,6 +697,19 @@ public sealed class WorkBankPet : Form
         IntPtr result;
         return SendMessageTimeout(parentWindow, WM_NULL, IntPtr.Zero, IntPtr.Zero,
             SMTO_BLOCK | SMTO_ABORTIFHUNG, 2000, out result) != IntPtr.Zero;
+    }
+
+    internal Bitmap FrameForPose(string wanted)
+    {
+        if (wanted == "celebrate") return celebrateFrame;
+        if (wanted == "fight") return fightFrame;
+        if (wanted == "fight-raised") return fightRaisedFrame;
+        if (wanted == "wave") return waveFrame;
+        if (wanted == "working") return workingFrame;
+        if (wanted == "sprint") return sprintFrame;
+        if (wanted == "tired") return tiredFrame;
+        if (wanted == "blink") return blinkFrame;
+        return normalFrame;
     }
 
     public static string SelectFrame(string state, bool panelOpen, int percent)
@@ -862,6 +886,21 @@ public sealed class WorkBankPet : Form
         miniAlwaysItem.Checked = miniPreference == "always";
         miniHoverItem.Checked = miniPreference == "hover";
         miniOffItem.Checked = miniPreference == "off";
+    }
+
+    private void UpdateSkinMenu()
+    {
+        string label = currentSkinId == "warm-assistant" ? "暖色伪装" :
+            (currentSkinId == "armored-whale" ? "紫翼伪装" :
+            (currentSkinId == "custom" ? "自定义图片" : "默认小鲸"));
+        skinMenuItem.Text = "外观（" + label + "）";
+        skinDefaultItem.Checked = currentSkinId == "default";
+        skinWarmItem.Checked = currentSkinId == "warm-assistant";
+        skinArmoredItem.Checked = currentSkinId == "armored-whale";
+        skinCustomItem.Checked = currentSkinId == "custom";
+        bool hasCustom = File.Exists(Path.Combine(imageDirectory, "custom-character.png"));
+        skinCustomItem.Enabled = hasCustom;
+        skinCustomItem.Text = hasCustom ? "自定义图片（静态）" : "自定义图片（未放置文件）";
     }
 
     private void UnregisterSessionNotifications()

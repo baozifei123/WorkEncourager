@@ -194,3 +194,31 @@ test('rest reminders count only valid active time and never emit a burst', () =>
   assert.equal(core.bankReminderSnoozeProgress(900, 899), 1);
   assert.equal(core.bankReminderSnoozeProgress(900, 901), 0);
 });
+
+test('three-state privacy formatting hides higher digits with four fixed stars and migrates legacy settings', () => {
+  assert.equal(core.bankFormatMoney(0, 4, 'partial'), '¥ ****0.0000');
+  assert.equal(core.bankFormatMoney(5.3712, 4, 'partial'), '¥ ****5.3712');
+  assert.equal(core.bankFormatMoney(248.3712, 4, 'partial'), '¥ ****8.3712');
+  assert.equal(core.bankFormatMoney(12345.67, 2, 'partial'), '¥ ****5.67');
+  assert.equal(core.bankFormatMoney(248.3712, 4, 'full'), '¥ ****');
+  assert.equal(core.bankFormatMoney(248.3712, 4, 'none'), '¥ 248.3712');
+  assert.equal(core.bankFormatMoney(248.3712, 2, 'none'), '¥ 248.37');
+
+  assert.equal(core.bankDefaultMaskMode(null), 'partial', 'fresh installs default to partial masking');
+  assert.equal(core.bankDefaultMaskMode({ maskByDefault: true }), 'full', 'legacy masked ledgers stay fully masked');
+  assert.equal(core.bankDefaultMaskMode({ maskByDefault: false }), 'none', 'legacy unmasked ledgers stay visible');
+  assert.equal(core.bankDefaultMaskMode({ maskMode: 'partial', maskByDefault: true }), 'partial');
+
+  assert.equal(core.bankNextMaskMode('partial'), 'none');
+  assert.equal(core.bankNextMaskMode('none'), 'full');
+  assert.equal(core.bankNextMaskMode('full'), 'partial');
+
+  assert.equal(core.bankAutoMaskTarget({ maskMode: 'full' }), 'full');
+  assert.equal(core.bankAutoMaskTarget({ maskMode: 'partial' }), 'partial');
+  assert.equal(core.bankAutoMaskTarget({ maskMode: 'none' }), 'partial');
+  assert.equal(core.bankStartHidden({ startHidden: false }), false);
+  assert.equal(core.bankStartHidden({ startHidden: true }), true);
+  assert.equal(core.bankStartHidden({}), true);
+  assert.equal(core.bankValidSettings({ salary: 8000, monthHours: 174, dayHours: 8, endTime: '18:00', maskMode: 'partial', startHidden: false }), true);
+  assert.equal(core.bankValidSettings({ salary: 8000, monthHours: 174, dayHours: 8, endTime: '18:00', maskMode: 'bogus' }), false);
+});
