@@ -797,8 +797,9 @@ public sealed class WorkBankPet : Form
             show = lastMiniHover != DateTime.MinValue && (DateTime.UtcNow - lastMiniHover).TotalMilliseconds < 700;
         }
         Rectangle work = Screen.FromPoint(new Point(Left + Width / 2, Top + Height / 2)).WorkingArea;
+        bool overtimeTimer = !String.IsNullOrEmpty(miniAmount) && miniAmount.StartsWith("+", StringComparison.Ordinal);
         mini.Present(miniTheme, miniAmount, miniDetail, StateLabel(), miniPercent, miniMode, isTracking, motion,
-            MiniInfoForm.HeatStage(currentState, miniPercent, isTracking), show,
+            MiniInfoForm.EffectiveHeatStage(currentState, miniPercent, isTracking, overtimeTimer), show,
             new Rectangle(Left, Top, Width, Height), work);
     }
 
@@ -1457,6 +1458,18 @@ public sealed class MiniInfoForm : Form
         if (value >= 60) return HeatWarm;
         return HeatCool;
     }
+    public static int EffectiveHeatStage(string state, int value, bool isTracking, bool overtimeTimer)
+    {
+        if (!isTracking || state == "paused" || state == "waiting" || state == "idle") return HeatFrozen;
+        if (overtimeTimer) return HeatBurn;
+        return HeatStage(state, value, isTracking);
+    }
+    public static string HeaderLabel(string amountText, string detailText)
+    {
+        if (!String.IsNullOrEmpty(amountText) && amountText.StartsWith("+", StringComparison.Ordinal))
+            return !String.IsNullOrEmpty(detailText) && detailText.StartsWith("休息日", StringComparison.Ordinal) ? "休息日" : "今日加班";
+        return "今日赚到";
+    }
     public static bool Animates(int heat, bool motionEnabled)
     {
         return motionEnabled && (heat == HeatBurn || heat == HeatFrozen);
@@ -1666,7 +1679,9 @@ public sealed class MiniInfoForm : Form
             }
             using (SolidBrush brush = new SolidBrush(label))
             {
-                graphics.DrawString("今日赚到", labelFont, brush, 12, 7);
+                string headerLabel = HeaderLabel(amount, detail);
+                if (headerLabel == "今日赚到") graphics.DrawString("今日赚到", labelFont, brush, 12, 7);
+                else graphics.DrawString(headerLabel, labelFont, brush, 12, 7);
             }
             DrawActionButton(graphics, ModeButtonBounds, miniMode == 2 ? "悬停" : "常显", accent);
             DrawActionButton(graphics, TrackingButtonBounds, tracking ? "暂停" : "开始", accent);

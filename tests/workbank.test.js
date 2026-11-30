@@ -222,3 +222,35 @@ test('three-state privacy formatting hides higher digits with four fixed stars a
   assert.equal(core.bankValidSettings({ salary: 8000, monthHours: 174, dayHours: 8, endTime: '18:00', maskMode: 'partial', startHidden: false }), true);
   assert.equal(core.bankValidSettings({ salary: 8000, monthHours: 174, dayHours: 8, endTime: '18:00', maskMode: 'bogus' }), false);
 });
+
+test('overtime mode and reward tiers compute interval progress without altering capped earnings', () => {
+  const workday = { calculationMode: 'hours', dayHours: 8, hourlyRate: 50, activeSeconds: 8 * 3600 - 10 };
+  assert.equal(core.bankIsOvertimeMode(workday, true), false);
+  const capped = { calculationMode: 'hours', dayHours: 8, hourlyRate: 50, activeSeconds: 8 * 3600 + 900 };
+  assert.equal(core.bankIsOvertimeMode(capped, false), true);
+  assert.equal(core.bankDayAmount(capped), 400, 'capped daily amount stays unchanged');
+  const restIdle = { calculationMode: 'days', dayHours: 0, hourlyRate: 0, activeSeconds: 0 };
+  assert.equal(core.bankIsOvertimeMode(restIdle, false), false);
+  assert.equal(core.bankIsOvertimeMode(restIdle, true), true);
+  const restWorked = { calculationMode: 'days', dayHours: 0, hourlyRate: 0, activeSeconds: 1800 };
+  assert.equal(core.bankIsOvertimeMode(restWorked, false), true);
+
+  const parsed = core.bankParseOvertimeRewards('夜宵=90\n一杯奶茶=30\n无效行\n重复=30');
+  assert.equal(parsed.rewards.length, 2);
+  assert.equal(parsed.ignored, 2);
+  assert.equal(parsed.rewards[0].name, '一杯奶茶');
+  assert.equal(parsed.rewards[1].minutes, 90);
+
+  const defaults = core.bankOvertimeRewardList({});
+  assert.equal(defaults.length, 4);
+  const p1 = core.bankOvertimeRewardProgress(15 * 60, defaults);
+  assert.equal(p1.allDone, false);
+  assert.equal(p1.next.name, '一杯奶茶');
+  assert.equal(Math.round(p1.percent), 50);
+  const p2 = core.bankOvertimeRewardProgress(45 * 60, defaults);
+  assert.equal(p2.next.name, '看一集剧');
+  assert.equal(Math.round(p2.percent), 50, 'progress resets per interval between tiers');
+  const pDone = core.bankOvertimeRewardProgress(240 * 60 + 60, defaults);
+  assert.equal(pDone.allDone, true);
+  assert.equal(pDone.percent, 100);
+});

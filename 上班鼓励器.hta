@@ -589,7 +589,7 @@
       <button class="privacy" id="btnPrivacy" type="button">显示金额</button>
     </div>
     <div class="pet-say" id="petSay">小鲸陪着你。设置好月薪和班表，我们就开始。</div>
-    <div class="label">今 日 赚 到</div>
+    <div class="label" id="todayLabel">今 日 赚 到</div>
     <button class="amount" id="todayAmount" type="button" aria-pressed="true" aria-label="今日赚到已隐藏，点击显示金额">¥ ****</button>
     <div class="caption" id="todayCaption">先设置到手月薪和计划工时</div>
 
@@ -682,6 +682,7 @@
       </div>
       <div class="field goal-field"><label for="inEndTime">计划下班时间</label><input id="inEndTime" type="text" value="18:00"><span class="hint">例如 18:00；只影响状态和倒计时</span></div>
       <div class="field goal-field"><label for="inGoals">自定义目标（可选）</label><textarea id="inGoals" rows="4" placeholder="一杯冰美式=19&#10;一份正经午饭=45&#10;一天房租=266.67"></textarea><span class="hint">每行「名称=金额」（名称≤12字），至少 3 项生效；留空用内置。</span><span class="hint" id="goalValidation" aria-live="polite"></span></div>
+      <div class="field goal-field"><label for="inOvertimeRewards">加班奖励（可选）</label><textarea id="inOvertimeRewards" rows="3" placeholder="一杯奶茶=30&#10;看一集剧=60&#10;一顿夜宵=120&#10;彻底放松=240"></textarea><span class="hint">每行「名称=分钟」（名称≤12字），满额或休息日按档充能；留空用内置。</span><span class="hint" id="overtimeRewardValidation" aria-live="polite"></span></div>
       <div class="field"><label for="inPetSkin">桌宠外观</label><select id="inPetSkin"><option value="default">默认小鲸（动画）</option><option value="warm-assistant">暖色伪装（动画）</option><option value="armored-whale">紫翼伪装（动画）</option><option id="customSkinOption" value="custom">自定义图片（静态）</option></select><span class="hint">沿用 assets/custom-character.png；用户文件不会被覆盖。</span></div>
       <div class="field goal-field"><label for="inMiniMode">桌宠简要信息卡</label><select id="inMiniMode"><option value="always">收起卡片时常显</option><option value="hover">仅悬停桌宠时显示</option><option value="off">关闭</option></select><span class="hint">小卡上可一键切换常显/悬停；关闭时从小鲸右键菜单恢复。</span></div>
       <div class="field"><label for="inLockMode">Windows 锁屏时</label><select id="inLockMode"><option value="off">不自动暂停</option><option value="manual">暂停，解锁后手动继续</option><option value="auto">暂停，解锁后自动继续</option></select><span class="hint">需要小鲸的系统会话监测保持连接；监测不可用时停止记录。</span></div>
@@ -1023,6 +1024,66 @@ function bankFormatMoney(amount, precision, mode) {
   var ones = dot > 0 ? fixed.charAt(dot - 1) : "0";
   return "¥ ****" + ones + (dot >= 0 ? fixed.substring(dot) : "");
 }
+var DEFAULT_OVERTIME_REWARDS = [
+  { name: "一杯奶茶", minutes: 30 },
+  { name: "看一集剧", minutes: 60 },
+  { name: "一顿夜宵", minutes: 120 },
+  { name: "彻底放松", minutes: 240 }
+];
+function bankParseOvertimeRewards(text) {
+  if (typeof text !== "string" || !text.replace(/\s+/g, "")) return { rewards: [], ignored: 0, count: 0 };
+  var lines = text.split(/\r?\n/), rewards = [], used = {}, ignored = 0, count = 0;
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i].replace(/^\s+|\s+$/g, "");
+    if (!line) continue;
+    count++;
+    var match = /^(.{1,12}?)[=＝]\s*([0-9]+(?:\.[0-9]+)?)$/.exec(line);
+    var name = match ? match[1].replace(/^\s+|\s+$/g, "") : "";
+    var minutes = match ? Math.round(Number(match[2])) : 0;
+    var key = String(minutes);
+    if (!match || !name || !isFinite(minutes) || minutes < 1 || minutes > 1440 || used[key] || rewards.length >= 20) {
+      ignored++;
+      continue;
+    }
+    used[key] = true;
+    rewards.push({ name: name, minutes: minutes });
+  }
+  rewards.sort(function (a, b) { return a.minutes - b.minutes; });
+  return { rewards: rewards, ignored: ignored, count: count };
+}
+function bankOvertimeRewardList(settings) {
+  var raw = settings && typeof settings.customOvertimeRewards === "string" ? settings.customOvertimeRewards : "";
+  var parsed = bankParseOvertimeRewards(raw);
+  return parsed.rewards.length ? parsed.rewards : DEFAULT_OVERTIME_REWARDS.slice(0);
+}
+function bankIsOvertimeMode(day, trackingNow) {
+  if (!day || day.unconfigured) return false;
+  if (bankIsRestDay(day)) return day.activeSeconds > 0 || !!trackingNow;
+  return day.dayHours > 0 && day.activeSeconds >= day.dayHours * 3600 - 0.5;
+}
+function bankOvertimeRewardProgress(overtimeSeconds, rewards) {
+  var list = rewards && rewards.length ? rewards : DEFAULT_OVERTIME_REWARDS;
+  var seconds = Math.max(0, Number(overtimeSeconds) || 0);
+  var prevSeconds = 0;
+  for (var i = 0; i < list.length; i++) {
+    var targetSeconds = list[i].minutes * 60;
+    if (targetSeconds > seconds + 0.001) {
+      var span = Math.max(1, targetSeconds - prevSeconds);
+      var pct = Math.max(0, Math.min(100, (seconds - prevSeconds) / span * 100));
+      return {
+        allDone: false, next: list[i], prevSeconds: prevSeconds, percent: pct,
+        remainingSeconds: Math.max(0, targetSeconds - seconds),
+        reachedCount: i, totalCount: list.length
+      };
+    }
+    prevSeconds = targetSeconds;
+  }
+  return {
+    allDone: true, next: null, prevSeconds: prevSeconds, percent: 100,
+    remainingSeconds: 0, reachedCount: list.length, totalCount: list.length,
+    lastReached: list[list.length - 1]
+  };
+}
 function bankStartHidden(settings) {
   return settings && typeof settings.startHidden === "boolean" ? settings.startHidden : true;
 }
@@ -1034,6 +1095,7 @@ function bankValidSettings(s) {
     (typeof s.petSkin === "undefined" || bankValidPetSkin(s.petSkin)) &&
     (typeof s.maskMode === "undefined" || bankValidMaskMode(s.maskMode)) &&
     (typeof s.startHidden === "undefined" || typeof s.startHidden === "boolean") &&
+    (typeof s.customOvertimeRewards === "undefined" || typeof s.customOvertimeRewards === "string") &&
     (typeof s.autoLaunch === "undefined" || typeof s.autoLaunch === "boolean") &&
     (typeof s.lockMode === "undefined" || s.lockMode === "off" || s.lockMode === "manual" || s.lockMode === "auto") &&
     (typeof s.maskTimeoutSeconds === "undefined" || s.maskTimeoutSeconds === 0 || s.maskTimeoutSeconds === 30 || s.maskTimeoutSeconds === 60) &&
@@ -1100,6 +1162,7 @@ var cachedGoalKey = "", cachedGoalItems = null;
 var petTopMost = true, petPositionX = null, petPositionY = null, petBounds = null, panelAnchor = null;
 var celebrateUntil = 0, milestoneDay = "", milestoneStage = 0;
 var goalDay = "", goalSeenEarned = null, goalAnnounced = null;
+var otRewardDay = "", otRewardSeenSeconds = null, otRewardAnnounced = null;
 var receiptDayAmount = 0, receiptMonthAmount = 0;
 var theme = "deep", pendingTheme = "deep", historySelectedMonth = "", historyPeriodMode = "month", historyAnchorDate = "", historySelectedRange = null;
 var draftDayOverrides = {}, settingsMonthKey = "", settingsNextMonthKey = "";
@@ -1668,12 +1731,21 @@ function miniVisible() {
 function writePetState() {
   if (!petStatePath || (!petStarting && !petRunning)) return;
   var now = new Date().getTime(), day = currentDay(now);
+  var overtimeMode = !!bank.settings && bankIsOvertimeMode(day, tracking);
   var percent = bank.settings ? Math.floor(bankProgressPercent(day)) : 0;
-  if (bankIsRestDay(day) && day.activeSeconds > 0) percent = 100;
-  percent = Math.max(0, Math.min(100, percent));
   var amount = bank.settings ? money(bankDayAmount(day), 4) : "¥ ****";
   var detail = day.unconfigured ? "请先设置本月计薪天数" : (bankIsRestDay(day) ? "活跃 " + (day.activeSeconds / 3600).toFixed(2) + " 小时" :
     (bank.settings ? (day.activeSeconds / 3600).toFixed(2) + " / " + day.dayHours.toFixed(2) + " 小时" : ""));
+  if (overtimeMode) {
+    var otSeconds = bankOvertime(day);
+    var reward = bankOvertimeRewardProgress(otSeconds, bankOvertimeRewardList(bank.settings));
+    percent = Math.floor(reward.percent);
+    amount = "+" + duration(otSeconds);
+    var prefix = bankIsRestDay(day) ? "休息日 · " : "";
+    detail = reward.allDone ? (prefix + "奖励已全达成 · " + (otSeconds / 3600).toFixed(2) + " 小时") :
+      (prefix + reward.next.name + " · 差 " + formatRewardMinutes(reward.remainingSeconds));
+  }
+  percent = Math.max(0, Math.min(100, percent));
   var selectedMiniMode = bankMiniMode(bank.settings || {});
   var state = petState() + "|" + (bank.settings && bank.settings.motion === false ? "0" : "1") + "|" +
     (tracking ? "1" : "0") + "|" + (petPanelVisible ? "1" : "0") + "|" + (miniVisible() ? (selectedMiniMode === "hover" ? "2" : "1") : "0") + "|" +
@@ -2162,6 +2234,20 @@ function showGoalValidation() {
   text("goalValidation", "已识别 " + result.goals.length + " 项，忽略 " + result.ignored + " 行" +
     (merged ? "，金额接近的 " + merged + " 项会合并" : "") + (result.goals.length < 3 ? "；不足 3 项，使用内置目标。" : "。"));
 }
+function showOvertimeRewardValidation() {
+  var input = $id("inOvertimeRewards");
+  if (!input) return;
+  var result = bankParseOvertimeRewards(input.value);
+  if (!result.count) { text("overtimeRewardValidation", "留空时使用内置 4 档加班奖励。"); return; }
+  text("overtimeRewardValidation", "已识别 " + result.rewards.length + " 档，忽略 " + result.ignored + " 行" +
+    (!result.rewards.length ? "；无有效项，使用内置奖励。" : "。"));
+}
+function formatRewardMinutes(seconds) {
+  var minutes = Math.max(1, Math.ceil(Math.max(0, Number(seconds) || 0) / 60));
+  if (minutes < 60) return minutes + " 分钟";
+  var hours = Math.floor(minutes / 60), rem = minutes % 60;
+  return rem ? hours + " 小时 " + rem + " 分钟" : hours + " 小时";
+}
 function bankMergeGoals(goals) {
   goals.sort(function (a, b) { return a.value - b.value; });
   var merged = [];
@@ -2245,6 +2331,37 @@ function announceGoal(name) {
   if (petRunning && !petPanelVisible && petNoticeDirectory && publishPetNotice("goal|" + message)) return;
   showToast(message);
 }
+function announceOvertimeReward(name) {
+  var message = name + "，加班到手 ✓";
+  if (petRunning && !petPanelVisible && petNoticeDirectory && publishPetNotice("goal|" + message)) return;
+  showToast(message);
+}
+function checkOvertimeRewardReached(day, now) {
+  if (!bank.settings || day.unconfigured || !bankIsOvertimeMode(day, tracking)) {
+    otRewardDay = ""; otRewardSeenSeconds = null; otRewardAnnounced = null; return;
+  }
+  var key = bankDate(now), otSeconds = bankOvertime(day);
+  if (key !== otRewardDay || otRewardAnnounced === null) {
+    otRewardDay = key; otRewardSeenSeconds = otSeconds; otRewardAnnounced = {}; return;
+  }
+  var previous = otRewardSeenSeconds;
+  if (otSeconds <= previous + 0.001) {
+    if (otSeconds < previous) otRewardSeenSeconds = otSeconds;
+    return;
+  }
+  otRewardSeenSeconds = otSeconds;
+  if (!tracking) return;
+  var rewards = bankOvertimeRewardList(bank.settings), highest = null;
+  for (var i = 0; i < rewards.length; i++) {
+    var target = rewards[i].minutes * 60;
+    var rk = String(rewards[i].minutes);
+    if (target > previous + 0.001 && target <= otSeconds + 0.001 && !otRewardAnnounced[rk]) {
+      otRewardAnnounced[rk] = true;
+      highest = rewards[i];
+    }
+  }
+  if (highest) announceOvertimeReward(highest.name);
+}
 function checkGoalReached(day, now) {
   if (!bank.settings || day.unconfigured || bankIsRestDay(day)) {
     goalDay = ""; goalSeenEarned = null; goalAnnounced = null; return;
@@ -2317,13 +2434,17 @@ function updateBurnEdges(stage, paused, now) {
 function checkProgressNotifications(day, now) {
   var restDay = bankIsRestDay(day), pct = bankProgressPercent(day);
   if (!day.unconfigured) checkGoalReached(day, now);
+  if (!day.unconfigured) checkOvertimeRewardReached(day, now);
   if (!restDay && !day.unconfigured) checkMilestone(now, pct);
 }
 function render(now) {
   lastRenderAt = now;
   var day = currentDay(now), month = bankMonth(bank.days, bankDate(now).substring(0, 7));
   var restDay = bankIsRestDay(day), pct = bankProgressPercent(day);
-  var barPct = restDay && day.activeSeconds > 0 ? 100 : pct;
+  var overtimeMode = !!bank.settings && bankIsOvertimeMode(day, tracking);
+  var otSeconds = overtimeMode ? bankOvertime(day) : 0;
+  var rewardState = overtimeMode ? bankOvertimeRewardProgress(otSeconds, bankOvertimeRewardList(bank.settings)) : null;
+  var barPct = overtimeMode ? rewardState.percent : (restDay && day.activeSeconds > 0 ? 100 : pct);
   var barWidthPct = Math.round(Math.min(100, Math.max(0, barPct)) * 10) / 10;
   var status = $id("status"), stateText = "未设置", statusClass = "status off";
   if (bank.settings) {
@@ -2346,19 +2467,36 @@ function render(now) {
   var privacyTitle = currentMask === "partial" ? "点击显示完整金额" : (currentMask === "none" ? "点击全隐藏金额" : "点击切换半隐藏金额");
   var pressed = currentMask === "none" ? "false" : "true";
   var todayAmountEl = $id("todayAmount");
-  text("todayAmount", todayMoney);
-  setTitle(todayAmountEl, "todayAmount", privacyTitle);
-  setAttr(todayAmountEl, "todayAmount", "aria-label", "今日赚到 " + todayMoney + "，" + privacyTitle);
-  setAttr(todayAmountEl, "todayAmount", "aria-pressed", pressed);
-  text("todayCaption", !bank.settings ? "先设置到手月薪和计划工时" : (day.unconfigured ? "先设置本月计薪天数" :
-    (restDay ? "按天核算 · 休息日只记录加班，不增加金额" :
-      (day.calculationMode === "days" ? "按天核算" : "按时核算") + " · 时薪 " + money(day.hourlyRate) + " · " + (day.activeSeconds / 28800).toFixed(2) + " 个标准日")));
-  text("progressText", day.unconfigured ? "待设置本月计薪天数" : (restDay ? "休息日 · 活跃 " + (day.activeSeconds / 3600).toFixed(2) + " 小时" :
-    (day.activeSeconds / 3600).toFixed(2) + " / " + day.dayHours.toFixed(2) + " 小时 · " + Math.floor(pct) + "%"));
+  if (overtimeMode) {
+    var otPrefix = restDay ? "休息日 " : "加班 ";
+    var otDisplay = otPrefix + duration(otSeconds);
+    text("todayLabel", restDay ? "休 息 日 投 入" : "今 日 加 班");
+    text("todayAmount", otDisplay);
+    setTitle(todayAmountEl, "todayAmount", privacyTitle);
+    setAttr(todayAmountEl, "todayAmount", "aria-label", (restDay ? "休息日已投入 " : "今日加班 ") + duration(otSeconds) + "，" + privacyTitle);
+    setAttr(todayAmountEl, "todayAmount", "aria-pressed", pressed);
+    text("todayCaption", restDay ? "按天核算 · 休息日只记加班，不增加金额" :
+      "日参考已封顶 · " + todayMoney + " · 活跃 " + (day.activeSeconds / 3600).toFixed(2) + " 小时");
+    var restTag = restDay ? "休息日 · " : "";
+    text("progressText", rewardState.allDone ?
+      (restTag + "全部加班奖励已达成 · 已加班 " + (otSeconds / 3600).toFixed(2) + " 小时") :
+      (restTag + rewardState.next.name + " · " + Math.floor(rewardState.percent) + "%（还差 " + formatRewardMinutes(rewardState.remainingSeconds) + "）"));
+  } else {
+    text("todayLabel", "今 日 赚 到");
+    text("todayAmount", todayMoney);
+    setTitle(todayAmountEl, "todayAmount", privacyTitle);
+    setAttr(todayAmountEl, "todayAmount", "aria-label", "今日赚到 " + todayMoney + "，" + privacyTitle);
+    setAttr(todayAmountEl, "todayAmount", "aria-pressed", pressed);
+    text("todayCaption", !bank.settings ? "先设置到手月薪和计划工时" : (day.unconfigured ? "先设置本月计薪天数" :
+      (restDay ? "按天核算 · 休息日只记录加班，不增加金额" :
+        (day.calculationMode === "days" ? "按天核算" : "按时核算") + " · 时薪 " + money(day.hourlyRate) + " · " + (day.activeSeconds / 28800).toFixed(2) + " 个标准日")));
+    text("progressText", day.unconfigured ? "待设置本月计薪天数" : (restDay ? "休息日 · 活跃 " + (day.activeSeconds / 3600).toFixed(2) + " 小时" :
+      (day.activeSeconds / 3600).toFixed(2) + " / " + day.dayHours.toFixed(2) + " 小时 · " + Math.floor(pct) + "%"));
+  }
   setStyle($id("progressFill"), "progressFill", "width", barWidthPct + "%");
   var stageEmbers = $id("stageEmbers");
   if (stageEmbers) setStyle(stageEmbers, "stageEmbers", "right", (Math.round(Math.max(0, 100 - barWidthPct) * 10) / 10) + "%");
-  var stage = (restDay && day.activeSeconds > 0) || pct >= 100 ? "overtime" : (pct >= 90 ? "hot" : (pct >= 60 ? "warm" : "cool"));
+  var stage = overtimeMode || (restDay && day.activeSeconds > 0) || pct >= 100 ? "overtime" : (pct >= 90 ? "hot" : (pct >= 60 ? "warm" : "cool"));
   var paused = !tracking || !monitorReady || monitorIdle;
   setClass($id("energyMeter"), "energyMeter", "energy " + stage + (paused ? " paused" : ""));
   updateBurnEdges(stage, paused, now);
@@ -2377,7 +2515,14 @@ function render(now) {
   text("monthDetail", "已记录 " + month.days + " 天 · 活跃 " + duration(month.activeSeconds));
   text("monthOvertime", duration(month.overtimeSeconds));
   text("leaveDetail", "折合 " + (month.overtimeSeconds / 28800).toFixed(1) + " 个标准日（仅供参考）");
-  text("anchorText", goalText(day));
+  var anchorMessage = goalText(day);
+  if (overtimeMode) {
+    anchorMessage = rewardState.allDone ?
+      "今天的 " + rewardState.totalCount + " 档加班奖励已全部解锁，辛苦了。" :
+      (tracking ? "再坚持 " + formatRewardMinutes(rewardState.remainingSeconds) + "，就能换「" + rewardState.next.name + "」。" :
+        "继续记录后，再坚持 " + formatRewardMinutes(rewardState.remainingSeconds) + " 可换「" + rewardState.next.name + "」。");
+  }
+  text("anchorText", anchorMessage);
   text("btnPrivacy", currentMask === "partial" ? "显示金额" : (currentMask === "none" ? "隐藏金额" : "半隐藏金额"));
   text("btnTrack", tracking ? "暂停记录" : "开始记录");
   setTitle($id("bankCard"), "bankCard", stateText + " · 活跃 " + duration(day.activeSeconds) + " · 今日赚到 " + todayMoney);
@@ -2616,6 +2761,10 @@ function openSettings() {
   $id("inAutoStart").checked = !!(s && s.autoStart === true);
   $id("inGoals").value = s && typeof s.customGoals === "string" ? s.customGoals : "";
   showGoalValidation();
+  if ($id("inOvertimeRewards")) {
+    $id("inOvertimeRewards").value = s && typeof s.customOvertimeRewards === "string" ? s.customOvertimeRewards : "";
+    showOvertimeRewardValidation();
+  }
   savedThemeAlpha = bankThemeAlpha(s);
   draftThemeAlpha = copyThemeAlpha(savedThemeAlpha);
   settingsEditing = true;
@@ -2646,6 +2795,7 @@ function saveSettings() {
     maskTimeoutSeconds: Number($id("inMaskTimeout").value),
     restReminderMinutes: Number($id("inRestReminder").value),
     customGoals: $id("inGoals").value.replace(/^\s+|\s+$/g, ""),
+    customOvertimeRewards: $id("inOvertimeRewards") ? $id("inOvertimeRewards").value.replace(/^\s+|\s+$/g, "") : "",
     theme: chosenTheme,
     themeAlpha: alphaDraft,
     alwaysOnTop: pinPending ? !!(bank.settings && bank.settings.alwaysOnTop) : pinned,
@@ -3244,6 +3394,10 @@ $id("manualList").onclick = function (event) {
 };
 $id("inGoals").oninput = showGoalValidation;
 $id("inGoals").onkeyup = showGoalValidation;
+if ($id("inOvertimeRewards")) {
+  $id("inOvertimeRewards").oninput = showOvertimeRewardValidation;
+  $id("inOvertimeRewards").onkeyup = showOvertimeRewardValidation;
+}
 window.onload = function () {
   try {
     var width = Math.min(530, screen.availWidth), height = Math.min(720, screen.availHeight);
