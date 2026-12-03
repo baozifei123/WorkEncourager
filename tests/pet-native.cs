@@ -62,13 +62,17 @@ public static class PetNativeTests
             !MiniInfoForm.Animates(MiniInfoForm.HeatFrozen, true) || MiniInfoForm.Animates(MiniInfoForm.HeatHot, true))
             throw new Exception("Only burning and frozen bars should animate, and only when motion is enabled");
         if (MiniInfoForm.HeaderLabel("¥ …48.3712", "2.00 / 8.00 小时") != "今日赚到" ||
-            MiniInfoForm.HeaderLabel("+00:37:18", "一杯奶茶 · 差 15 分钟") != "今日加班" ||
-            MiniInfoForm.HeaderLabel("+01:20:00", "休息日 · 一顿夜宵 · 差 40 分钟") != "休息日")
-            throw new Exception("Mini card header should switch to overtime or rest day during overtime timer mode");
+            MiniInfoForm.HeaderLabel("+42.50 EXP", "Lv.4 · 参考超 82% · +48m") != "Lv.4 成长中" ||
+            MiniInfoForm.HeaderLabel("+75.00 EXP", "休息日 · Lv.2 · 参考超 77% · +45m") != "Lv.2 休息日成长")
+            throw new Exception("Mini card header should switch to growth level or rest-day growth during growth mode");
+        if (MiniInfoForm.DisplayDetail("¥ …48.3712", "2.00 / 8.00 小时") != "2.00 / 8.00 小时" ||
+            MiniInfoForm.DisplayDetail("+42.50 EXP", "Lv.4 · 参考超 82% · +48m") != "参考超 82% · +48m" ||
+            MiniInfoForm.DisplayDetail("+75.00 EXP", "休息日 · Lv.2 · 参考超 77% · +45m") != "参考超 77% · +45m")
+            throw new Exception("Mini card detail should strip level and rest prefixes already shown in the header");
         if (MiniInfoForm.EffectiveHeatStage("overtime", 25, true, true) != MiniInfoForm.HeatBurn ||
             MiniInfoForm.EffectiveHeatStage("paused", 25, false, true) != MiniInfoForm.HeatFrozen ||
             MiniInfoForm.EffectiveHeatStage("active", 25, true, false) != MiniInfoForm.HeatCool)
-            throw new Exception("Overtime reward recharge should keep burning while tracking and freeze when paused");
+            throw new Exception("Growth mode progress should keep burning while tracking and freeze when paused");
         if (!MiniInfoForm.IsModeArea(new Point(150, 10)) || !MiniInfoForm.IsTrackingArea(new Point(190, 10)))
             throw new Exception("The mini card mode and tracking controls should have separate click areas");
         if (MiniInfoForm.IsAmountArea(new Point(150, 10)) || MiniInfoForm.IsTrackingArea(new Point(150, 10)) ||

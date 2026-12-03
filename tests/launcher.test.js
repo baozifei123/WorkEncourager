@@ -117,3 +117,27 @@ test('precompiled native InputSampler.exe writes valid idle samples and exits wh
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('Inno Setup installer script targets per-user install, uses UTF-8 BOM, and preserves ledger by default on uninstall', () => {
+  const issPath = path.join(root, 'tools', 'installer.iss');
+  const islPath = path.join(root, 'tools', 'ChineseSimplified.isl');
+  const scriptPath = path.join(root, 'tools', 'build-installer.js');
+  assert.ok(fs.existsSync(issPath), 'tools/installer.iss must exist');
+  assert.ok(fs.existsSync(islPath), 'tools/ChineseSimplified.isl must exist');
+  assert.ok(fs.existsSync(scriptPath), 'tools/build-installer.js must exist');
+
+  for (const file of [issPath, islPath]) {
+    const raw = fs.readFileSync(file);
+    assert.equal(raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf, true,
+      path.basename(file) + ' must carry a UTF-8 BOM for Inno Setup Unicode parsing');
+  }
+
+  const iss = fs.readFileSync(issPath, 'utf8');
+  assert.match(iss, /^PrivilegesRequired=lowest$/m, 'installer must not require admin/UAC');
+  assert.match(iss, /SetupIconFile=app\.ico/, 'installer must use tools/app.ico');
+  assert.match(iss, /MessagesFile:\s*"compiler:Default\.isl,ChineseSimplified\.isl"/, 'installer must load Chinese overlay');
+  assert.match(iss, /上班鼓励器 · 工时银行/, 'installer must detect running app window title');
+  assert.match(iss, /WorkEncourager-WorkBank\.lnk/, 'uninstaller must clean up the app startup shortcut');
+  assert.match(iss, /MB_YESNO or MB_DEFBUTTON2/, 'ledger removal on uninstall must default to No');
+});
+

@@ -932,11 +932,11 @@ test('energy indicator warms with progress and pauses when tracking is idle', ()
   assert.match(elements.energyMeter.className, /hot/);
   app.bank.days[today].activeSeconds = 8.25 * 3600;
   app.render(Date.now());
-  assert.equal(elements.progressFill.style.width, '50%', 'overtime bar recharges per reward tier');
+  assert.equal(elements.progressFill.style.width, '25%', 'overtime bar tracks cumulative growth level progress');
   assert.match(elements.energyMeter.className, /overtime/);
-  app.bank.days[today].activeSeconds = 12 * 3600;
+  app.bank.days[today].activeSeconds = 10 * 3600;
   app.render(Date.now());
-  assert.equal(elements.progressFill.style.width, '100%', 'all reward tiers completed keeps bar full');
+  assert.equal(elements.progressFill.style.width, '50%', 'level 2 progress reaches 50% at 2h total overtime');
   assert.match(elements.energyMeter.className, /overtime/);
   app.monitorIdle = true;
   app.render(Date.now());
@@ -1216,14 +1216,15 @@ test('rest days show zero investment and count active time as overtime without N
   assert.equal(app.bankOvertime(day), 3600);
   assert.ok(app.parseBank(JSON.stringify(app.bank)), 'rest-day snapshots are accepted by the loader');
   app.render(Date.now());
-  assert.equal(env.elements.progressFill.style.width, '0%', 'rest-day overtime recharges toward the next reward tier');
+  assert.equal(env.elements.progressFill.style.width, '0%', 'rest-day overtime at 1h reaches Lv.2 (0% toward Lv.3)');
   assert.match(env.elements.energyMeter.className, /energy overtime/, 'rest-day overtime must burn like a full work day');
   app.petLastState = '';
   app.writePetState();
   const restFields = env.files[app.petStatePath].split('|');
   assert.equal(restFields[0], 'overtime');
   assert.equal(restFields[6], '0');
-  assert.equal(restFields[7], '+01:00:00');
+  assert.equal(restFields[7], '+100.00 EXP');
+  assert.match(restFields[8], /^休息日 · Lv\.2 · 参考超 82% · \+60m$/);
 });
 
 test('missing paid days pause recording without fabricating hours or discarding earlier days', () => {
@@ -2211,10 +2212,13 @@ test('ActiveX FileSystemObject and WScript.Shell are reused as singletons across
   assert.equal(shellCreations, 1, 'WScript.Shell should be created once and reused');
 });
 
-test('capped workdays and active rest days switch to live overtime timer, reward recharge, and pet bubbles', () => {
+test('capped workdays and active rest days switch to live growth exp, cumulative levels, and pet bubbles', () => {
   const env = runtime(), app = env.context, elements = env.elements;
   const now = Date.now(), today = app.bankDate(now);
-  app.bank.settings = { ...settings, maskMode: 'partial', customOvertimeRewards: '一杯奶茶=30\n看一集剧=60' };
+  app.bank.settings = { ...settings, maskMode: 'partial' };
+  // Prior history before today: 45 minutes overtime (75 EXP)
+  app.bank.days['2020-01-01'] = { activeSeconds: 8 * 3600 + 2700, hourlyRate: 8000 / 174, dayHours: 8, calculationMode: 'hours' };
+  // Today: 15 minutes overtime (25 EXP) -> cumulative 1.00h = 100 EXP -> Lv.2 积跬步 (0% toward Lv.3)
   app.bank.days[today] = { activeSeconds: 8 * 3600 + 900, hourlyRate: 8000 / 174, dayHours: 8, calculationMode: 'hours' };
   app.tracking = true;
   app.monitorReady = true;
@@ -2226,27 +2230,54 @@ test('capped workdays and active rest days switch to live overtime timer, reward
   app.petPanelVisible = true;
   app.applyPrivacyState('partial');
   app.render(now);
-  assert.equal(elements.todayLabel.innerText, '今 日 加 班');
-  assert.equal(elements.todayAmount.innerText, '加班 00:15:00');
-  assert.match(elements.todayCaption.innerText, /日参考已封顶 · ¥ …\d{2}\.\d{4}/);
-  assert.match(elements.progressText.innerText, /一杯奶茶 · 50%/);
-  assert.equal(elements.progressFill.style.width, '50%');
+  assert.equal(elements.todayLabel.innerText, '今 日 成 长');
+  assert.equal(elements.todayAmount.innerText, '+25.00 EXP');
+  assert.match(elements.todayCaption.innerText, /Lv\.2 积跬步 · 累计 100 EXP · 活跃 8\.25 小时/);
+  assert.equal(elements.progressText.innerText, 'Lv.2 积跬步 · 0% · 距 Lv.3 还差 200 EXP');
+  assert.equal(elements.progressFill.style.width, '0%');
   assert.match(elements.energyMeter.className, /\bovertime\b/);
-  assert.match(elements.anchorText.innerText, /一杯奶茶/);
+  assert.match(elements.anchorText.innerText, /今日勤奋参考超 62% 同行（\+00:15:00） · 已满额 ¥ …67\.82/);
   const parts = env.files[app.petStatePath].split('|');
-  assert.equal(parts[6], '50', 'mini card progress follows the active overtime reward interval');
-  assert.equal(parts[7], '+00:15:00', 'mini card shows live overtime timer');
-  assert.match(parts[8], /一杯奶茶/);
+  assert.equal(parts[6], '0', 'mini card progress tracks cumulative level progress');
+  assert.equal(parts[7], '+25.00 EXP', 'mini card shows live growth EXP');
+  assert.equal(parts[8], 'Lv.2 · 参考超 62% · +15m', 'mini card detail stays compact and excludes money');
 
-  // Crossing the 30-minute tier while collapsed emits a pet bubble and starts recharging for tier 2
-  app.petPanelVisible = false;
-  app.bank.days[today].activeSeconds = 8 * 3600 + 30 * 60 + 5;
-  app.checkProgressNotifications(app.bank.days[today], now);
-  const notices = queuedNoticePaths(env.files, app.petNoticeDirectory);
-  assert.equal(notices.length, 1);
-  assert.equal(env.files[notices[0]], 'goal|一杯奶茶，加班到手 ✓');
+  // Fixed mid-month date verifies level-up, diligence milestones, and monthly single-day record bubbles
+  const recEnv = runtime(), recApp = recEnv.context;
+  const fixedNow = new Date(2026, 11, 10, 19, 0, 0).getTime(), fixedToday = recApp.bankDate(fixedNow);
+  recApp.bank.settings = { ...settings, maskMode: 'partial' };
+  recApp.bank.days['2026-12-01'] = { activeSeconds: 8 * 3600 + 2700, hourlyRate: 8000 / 174, dayHours: 8, calculationMode: 'hours' };
+  recApp.bank.days[fixedToday] = { activeSeconds: 8 * 3600 + 900, hourlyRate: 8000 / 174, dayHours: 8, calculationMode: 'hours' };
+  recApp.tracking = true;
+  recApp.monitorReady = true;
+  recApp.petNoticeDirectory = 'C:\\Temp\\rec-notices';
+  recEnv.files[recApp.petNoticeDirectory + '\\__folder'] = '';
+  recApp.petRunning = true;
+  recApp.petPanelVisible = false;
+  recApp.checkProgressNotifications(recApp.bank.days[fixedToday], fixedNow); // baseline
+  const baselineCount = queuedNoticePaths(recEnv.files, recApp.petNoticeDirectory).length;
+  recApp.bank.days[fixedToday].activeSeconds = 8 * 3600 + 30 * 60; // 30m -> 72% diligence, still Lv.2
+  recApp.checkProgressNotifications(recApp.bank.days[fixedToday], fixedNow);
+  let notices = queuedNoticePaths(recEnv.files, recApp.petNoticeDirectory);
+  assert.equal(notices.length, baselineCount + 1);
+  assert.equal(recEnv.files[notices[notices.length - 1]], 'goal|今日勤奋参考超 70% 同行，继续拉开差距 ✓');
 
-  // Rest day active work enters overtime timer mode without inventing earnings
+  // Jump to 2.25h today (total 3.00h = 300 EXP -> Lv.3 稳扎稳打, diligence 93% >= 85%, beats 45m monthly record)
+  recApp.bank.days[fixedToday].activeSeconds = 8 * 3600 + 2.25 * 3600;
+  recApp.checkProgressNotifications(recApp.bank.days[fixedToday], fixedNow);
+  notices = queuedNoticePaths(recEnv.files, recApp.petNoticeDirectory);
+  const messages = notices.map((p) => recEnv.files[p]);
+  assert.ok(messages.includes('goal|升级啦！Lv.3 稳扎稳打 ✓'), 'level-up notice is queued');
+  assert.ok(messages.includes('goal|今日勤奋参考超 85% 同行，继续拉开差距 ✓'), '85% diligence milestone is queued');
+  assert.ok(messages.includes('goal|刷新本月单日成长纪录 ✓'), 'monthly single-day record notice is queued');
+
+  // Re-rendering at higher seconds within same bracket does not duplicate already-announced notices
+  recApp.bank.days[fixedToday].activeSeconds = 8 * 3600 + 2.3 * 3600;
+  recApp.render(fixedNow);
+  assert.equal(queuedNoticePaths(recEnv.files, recApp.petNoticeDirectory).length, notices.length);
+  assert.match(recEnv.elements.anchorText.innerText, /刷新本月纪录！/);
+
+  // Rest day active work enters rest-day growth mode without inventing earnings or showing capped money
   const restEnv = runtime(), restApp = restEnv.context;
   const restToday = restApp.bankDate(now);
   restApp.bank.settings = { ...settings, calculationMode: 'days', weekHours: [0, 0, 0, 0, 0, 0, 0], paidDaysByMonth: { [restToday.substring(0, 7)]: 22 } };
@@ -2256,13 +2287,16 @@ test('capped workdays and active rest days switch to live overtime timer, reward
   restApp.petStatePath = 'C:\\Temp\\rest-ot-state';
   restApp.petRunning = true;
   restApp.render(now);
-  assert.equal(restEnv.elements.todayLabel.innerText, '休 息 日 投 入');
-  assert.equal(restEnv.elements.todayAmount.innerText, '休息日 00:45:00');
-  assert.match(restEnv.elements.progressText.innerText, /休息日 · 看一集剧 · 50%/);
+  assert.equal(restEnv.elements.todayLabel.innerText, '休 息 日 成 长');
+  assert.equal(restEnv.elements.todayAmount.innerText, '+75.00 EXP');
+  assert.equal(restEnv.elements.progressText.innerText, '休息日 · Lv.1 萌芽 · 75% · 距 Lv.2 还差 25 EXP');
+  assert.doesNotMatch(restEnv.elements.anchorText.innerText, /已满额/);
+  assert.match(restEnv.elements.anchorText.innerText, /今日勤奋参考超 77% 同行（\+00:45:00）/);
   restApp.writePetState();
   const restParts = restEnv.files[restApp.petStatePath].split('|');
-  assert.equal(restParts[7], '+00:45:00');
-  assert.match(restParts[8], /^休息日 · 看一集剧/);
+  assert.equal(restParts[6], '75');
+  assert.equal(restParts[7], '+75.00 EXP');
+  assert.equal(restParts[8], '休息日 · Lv.1 · 参考超 77% · +45m');
 });
 
 test('HTA prefers precompiled DesktopPet.exe and InputSampler.exe and falls back to PowerShell when absent', () => {

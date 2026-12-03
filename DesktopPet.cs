@@ -1486,8 +1486,32 @@ public sealed class MiniInfoForm : Form
     public static string HeaderLabel(string amountText, string detailText)
     {
         if (!String.IsNullOrEmpty(amountText) && amountText.StartsWith("+", StringComparison.Ordinal))
-            return !String.IsNullOrEmpty(detailText) && detailText.StartsWith("休息日", StringComparison.Ordinal) ? "休息日" : "今日加班";
+        {
+            string rest = detailText ?? "";
+            bool isRest = rest.StartsWith("休息日", StringComparison.Ordinal);
+            if (rest.StartsWith("休息日 · ", StringComparison.Ordinal)) rest = rest.Substring(6);
+            string levelTag = "";
+            if (rest.StartsWith("Lv.", StringComparison.Ordinal))
+            {
+                int sep = rest.IndexOf(" · ", StringComparison.Ordinal);
+                levelTag = sep > 3 ? rest.Substring(0, sep) : rest;
+            }
+            if (!String.IsNullOrEmpty(levelTag)) return levelTag + (isRest ? " 休息日成长" : " 成长中");
+            return isRest ? "休息日成长" : "今日成长";
+        }
         return "今日赚到";
+    }
+    public static string DisplayDetail(string amountText, string detailText)
+    {
+        string value = detailText ?? "";
+        if (String.IsNullOrEmpty(amountText) || !amountText.StartsWith("+", StringComparison.Ordinal)) return value;
+        if (value.StartsWith("休息日 · ", StringComparison.Ordinal)) value = value.Substring(6);
+        if (value.StartsWith("Lv.", StringComparison.Ordinal))
+        {
+            int sep = value.IndexOf(" · ", StringComparison.Ordinal);
+            if (sep > 3) value = value.Substring(sep + 3);
+        }
+        return value;
     }
     public static bool Animates(int heat, bool motionEnabled)
     {
@@ -1815,7 +1839,8 @@ public sealed class MiniInfoForm : Form
                     DrawBurnEmbers(graphics, fx, seconds, themeName, waveOpacity);
                 }
             }
-            string detailLine = status + " · " + detail + (String.IsNullOrEmpty(detail) ? "" : " · ") + percent + "%";
+            string shownDetail = DisplayDetail(amount, detail);
+            string detailLine = status + " · " + shownDetail + (String.IsNullOrEmpty(shownDetail) ? "" : " · ") + percent + "%";
             float detailSize = FittedDetailSize(graphics, detailLine, detailFont, card.Width - 24);
             using (SolidBrush brush = new SolidBrush(muted))
             {

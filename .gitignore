@@ -15,3 +15,16 @@ dist/
 # Claude Code 本地工作目录（临时 worktree / 清理备份）
 .claude/worktrees/
 .claude/backup/
+
+# Tauri & local tooling (added before Tauri migration)
+.claude/
+.codegraph/
+.rebon/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/resources/sidecar/
+tauri-app/node_modules/
+tauri-app/dist/
+tauri-app/src-tauri/target/
+tauri-app/src-tauri/gen/
+tauri-app/src-tauri/resources/sidecar/

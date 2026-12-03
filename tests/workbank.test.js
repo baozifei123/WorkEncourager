@@ -225,7 +225,7 @@ test('three-state privacy formatting hides higher digits with a single ellipsis 
   assert.equal(core.bankValidSettings({ salary: 8000, monthHours: 174, dayHours: 8, endTime: '18:00', maskMode: 'bogus' }), false);
 });
 
-test('overtime mode and reward tiers compute interval progress without altering capped earnings', () => {
+test('growth exp, cumulative levels, offline diligence percentile, and history context preserve capped earnings', () => {
   const workday = { calculationMode: 'hours', dayHours: 8, hourlyRate: 50, activeSeconds: 8 * 3600 - 10 };
   assert.equal(core.bankIsOvertimeMode(workday, true), false);
   const capped = { calculationMode: 'hours', dayHours: 8, hourlyRate: 50, activeSeconds: 8 * 3600 + 900 };
@@ -237,22 +237,70 @@ test('overtime mode and reward tiers compute interval progress without altering 
   const restWorked = { calculationMode: 'days', dayHours: 0, hourlyRate: 0, activeSeconds: 1800 };
   assert.equal(core.bankIsOvertimeMode(restWorked, false), true);
 
-  const parsed = core.bankParseOvertimeRewards('夜宵=90\n一杯奶茶=30\n无效行\n重复=30');
-  assert.equal(parsed.rewards.length, 2);
-  assert.equal(parsed.ignored, 2);
-  assert.equal(parsed.rewards[0].name, '一杯奶茶');
-  assert.equal(parsed.rewards[1].minutes, 90);
+  close(core.bankGrowthExp(3600), 100);
+  close(core.bankGrowthExp(900), 25);
+  assert.equal(core.bankFormatGrowthExp(25), '25.00');
 
-  const defaults = core.bankOvertimeRewardList({});
-  assert.equal(defaults.length, 4);
-  const p1 = core.bankOvertimeRewardProgress(15 * 60, defaults);
-  assert.equal(p1.allDone, false);
-  assert.equal(p1.next.name, '一杯奶茶');
-  assert.equal(Math.round(p1.percent), 50);
-  const p2 = core.bankOvertimeRewardProgress(45 * 60, defaults);
-  assert.equal(p2.next.name, '看一集剧');
-  assert.equal(Math.round(p2.percent), 50, 'progress resets per interval between tiers');
-  const pDone = core.bankOvertimeRewardProgress(240 * 60 + 60, defaults);
-  assert.equal(pDone.allDone, true);
-  assert.equal(pDone.percent, 100);
+  const days = {
+    '2026-11-28': { activeSeconds: 10 * 3600, dayHours: 8, hourlyRate: 50 },
+    '2026-12-01': { activeSeconds: 9 * 3600, dayHours: 8, hourlyRate: 50 },
+    '2026-12-02': { activeSeconds: 0, dayHours: 0, hourlyRate: 0, manualOnly: true, manualEntries: [{ minutes: 60, kind: '会议' }] },
+    '2026-12-05': { activeSeconds: 8.5 * 3600, dayHours: 8, hourlyRate: 50 }
+  };
+  assert.equal(core.bankTotalOvertimeSeconds(days), 3.5 * 3600);
+  assert.equal(core.bankTotalOvertimeSeconds(days, '2026-12-05', { activeSeconds: 9 * 3600, dayHours: 8 }), 4 * 3600);
+
+  const lv1 = core.bankGrowthProfile(1800);
+  assert.equal(lv1.level, 1);
+  assert.equal(lv1.title, '萌芽');
+  assert.equal(Math.round(lv1.percent), 50);
+  assert.equal(Math.ceil(lv1.remainingExp), 50);
+
+  const lv2 = core.bankGrowthProfile(3600);
+  assert.equal(lv2.level, 2);
+  assert.equal(lv2.title, '积跬步');
+  assert.equal(Math.round(lv2.percent), 0);
+
+  const lv4 = core.bankGrowthProfile(6 * 3600 + 2 * 3600);
+  assert.equal(lv4.level, 4);
+  assert.equal(lv4.title, '渐入佳境');
+  assert.equal(Math.round(lv4.percent), 50);
+
+  const lv9 = core.bankGrowthProfile(50 * 3600);
+  assert.equal(lv9.level, 9);
+  assert.equal(lv9.title, '传奇卷王');
+  assert.equal(Math.round(lv9.percent), 0);
+
+  const lv11 = core.bankGrowthProfile(90 * 3600 + 10 * 3600);
+  assert.equal(lv11.level, 11);
+  assert.equal(lv11.title, '传奇卷王');
+  assert.equal(Math.round(lv11.percent), 50);
+
+  assert.equal(core.bankDiligencePercentile(0), 50);
+  assert.equal(core.bankDiligencePercentile(900), 62);
+  assert.equal(core.bankDiligencePercentile(1800), 72);
+  assert.equal(core.bankDiligencePercentile(3600), 82);
+  assert.equal(core.bankDiligencePercentile(7200), 92);
+  assert.equal(core.bankDiligencePercentile(10800), 97);
+  assert.equal(core.bankDiligencePercentile(14400), 99);
+  assert.equal(core.bankDiligencePercentile(30000), 99);
+
+  const histBelow = core.bankGrowthHistoryContext(days, '2026-12-05', 3000);
+  assert.equal(histBelow.hasPriorMonthOvertime, true);
+  assert.equal(histBelow.monthBestPriorSeconds, 3600);
+  assert.equal(histBelow.beatsMonthRecord, false);
+  assert.equal(histBelow.beatsRecentAvg, false);
+
+  const histRecord = core.bankGrowthHistoryContext(days, '2026-12-05', 4000);
+  assert.equal(histRecord.beatsMonthRecord, true);
+  assert.equal(histRecord.beatsRecentAvg, false);
+
+  const avgDays = {
+    '2026-11-20': { activeSeconds: 8.5 * 3600, dayHours: 8, hourlyRate: 50 },
+    '2026-11-25': { activeSeconds: 8.5 * 3600, dayHours: 8, hourlyRate: 50 },
+    '2026-12-01': { activeSeconds: 10 * 3600, dayHours: 8, hourlyRate: 50 }
+  };
+  const histAvg = core.bankGrowthHistoryContext(avgDays, '2026-12-05', 4500);
+  assert.equal(histAvg.beatsMonthRecord, false);
+  assert.equal(histAvg.beatsRecentAvg, true);
 });

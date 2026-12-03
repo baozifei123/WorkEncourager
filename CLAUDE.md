@@ -13,6 +13,7 @@ Windows 专用的离线桌面宠物 + 工时银行。通过 `GetLastInputInfo` �
 - 单个测试文件：`node --test tests/workbank.test.js`
 - 按名称运行单个用例：`node --test --test-name-pattern "monthly totals" tests/workbank.test.js`
 - 构建单文件 EXE：`node tools/build-exe.js`，输出 `dist/上班鼓励器.exe` 与 `.sha256`。依赖 Windows 自带 .NET Framework 4.x `csc.exe`；`dist/` 不入库。
+- 构建 Windows 安装包：`node tools/build-installer.js`（可选 `--version X.Y.Z` / `--skip-exe`），自动先构建 EXE 再调用 Inno Setup 6（`ISCC.exe`）输出 `dist/上班鼓励器-Setup.exe` 与 `.sha256`。
 - 构建后的 EXE 参数：`--help`、`--data`、`--import <path>`、`--data-dir <dir>`；数据目录也可用环境变量 `WORKENCOURAGER_DATA_DIR` 指定。
 
 ## 运行时架构
