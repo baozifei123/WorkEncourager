@@ -1,3 +1,4 @@
+import type React from 'react';
 import { ThemeMode } from '../lib/bankCore';
 
 export interface ThemeTokens {
@@ -18,6 +19,19 @@ export const THEME_LABELS: Record<ThemeMode, string> = {
   cream: '围裙纸',
   glass: '海雾玻璃',
 };
+
+export function getThemeBackgroundStyle(theme: ThemeMode, alphaPercent: number): React.CSSProperties {
+  const a = Math.max(0.6, Math.min(1, alphaPercent / 100));
+  if (theme === 'cream') {
+    return { backgroundColor: `rgba(248, 245, 239, ${a})` };
+  }
+  if (theme === 'glass') {
+    return {
+      backgroundImage: `linear-gradient(135deg, rgba(15, 23, 42, ${a}) 0%, rgba(30, 41, 59, ${a}) 50%, rgba(30, 27, 75, ${a}) 100%)`,
+    };
+  }
+  return { backgroundColor: `rgba(11, 17, 32, ${a})` };
+}
 
 export function getThemeTokens(theme: ThemeMode): ThemeTokens {
   if (theme === 'cream') {

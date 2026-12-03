@@ -21,14 +21,15 @@
         "minWidth": 440,
         "minHeight": 600,
         "resizable": true,
-        "center": true
+        "center": true,
+        "visible": false
       },
       {
         "label": "pet",
         "title": "工时小鲸",
         "url": "index.html?view=pet",
-        "width": 200,
-        "height": 235,
+        "width": 224,
+        "height": 265,
         "resizable": false,
         "decorations": false,
         "transparent": true,

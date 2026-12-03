@@ -37,6 +37,7 @@ import {
   bankFormatDuration,
   bankFormatMoney,
   bankGoalProgress,
+  bankGrowthExp,
   bankGrowthHistoryContext,
   bankGrowthProfile,
   bankIsOvertimeMode,
@@ -60,7 +61,7 @@ import {
 import { HistoryTab } from '../components/HistoryTab';
 import { ReceiptModal } from '../components/ReceiptModal';
 import { SettingsTab } from '../components/SettingsTab';
-import { THEME_LABELS, getThemeTokens } from '../components/theme';
+import { THEME_LABELS, getThemeBackgroundStyle, getThemeTokens } from '../components/theme';
 
 interface InputSample {
   now_ms: number;
@@ -146,6 +147,125 @@ export const MainPanel: React.FC = () => {
   const autoMaskTimerRef = useRef<number | null>(null);
   const celebrateBubbleRef = useRef<{ text: string; until: number }>({ text: '', until: 0 });
   const seenGoalsRef = useRef<{ day: string; count: number } | null>(null);
+  const activeRef = useRef<boolean>(isActive);
+  activeRef.current = isActive;
+  const milestoneSeqRef = useRef<number>(0);
+  const seenLevelRef = useRef<number | null>(null);
+  const levelUpEventRef = useRef<{ level: number; title: string; seq: number } | null>(null);
+  const reachedFullDayRef = useRef<string>('');
+  const [barSparkle, setBarSparkle] = useState<boolean>(false);
+  const barSparkleTimerRef = useRef<number | null>(null);
+
+  const triggerBarSparkle = useCallback(() => {
+    if (barSparkleTimerRef.current) window.clearTimeout(barSparkleTimerRef.current);
+    setBarSparkle(true);
+    barSparkleTimerRef.current = window.setTimeout(() => {
+      setBarSparkle(false);
+      barSparkleTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  const pushPetSnapshot = useCallback(
+    (currentBank: WorkBank, activeNow: boolean, now: number) => {
+      const todayKeyNow = bankDate(now);
+      const day = currentBank.days[todayKeyNow];
+      const earned = day ? bankDayAmount(day) : 0;
+      const pct = bankProgressPercent(day);
+      const overtimeSec = day ? bankOvertime(day) : 0;
+      const overtimeMode = bankIsOvertimeMode(day, activeNow);
+      const lockMode = bankLockMode(currentBank.settings);
+      const totalOt = bankTotalOvertimeSeconds(currentBank.days);
+      const growthNow = bankGrowthProfile(totalOt);
+      const todayExp = bankGrowthExp(overtimeSec);
+      const diligenceNow = bankDiligencePercentile(overtimeSec);
+      const goalNow = bankGoalProgress(earned, currentBank.settings.customGoals);
+
+      // Detect reaching 100% planned hours once per day
+      if (pct >= 100 && activeNow && trackingRef.current && reachedFullDayRef.current !== todayKeyNow) {
+        reachedFullDayRef.current = todayKeyNow;
+        milestoneSeqRef.current += 1;
+        triggerBarSparkle();
+      }
+
+      // Detect cumulative level-up while actively tracking
+      if (seenLevelRef.current === null) {
+        seenLevelRef.current = growthNow.level;
+      } else if (growthNow.level > seenLevelRef.current) {
+        seenLevelRef.current = growthNow.level;
+        if (trackingRef.current && activeNow) {
+          const nextSeq = (levelUpEventRef.current?.seq ?? 0) + 1;
+          levelUpEventRef.current = {
+            level: growthNow.level,
+            title: growthNow.title,
+            seq: nextSeq,
+          };
+          triggerBarSparkle();
+        }
+      } else {
+        seenLevelRef.current = growthNow.level;
+      }
+
+      let pose = 'character';
+      if (lockedRef.current && lockMode !== 'off') pose = 'tired';
+      else if (!trackingRef.current) pose = signedOffRef.current ? 'celebrate' : 'tired';
+      else if (overtimeMode) pose = 'sprint';
+      else if (pct >= 100) pose = 'celebrate';
+      else if (activeNow) pose = 'working';
+      else pose = 'wave';
+
+      let bubble = '';
+      if (celebrateBubbleRef.current.until > now) {
+        bubble = celebrateBubbleRef.current.text;
+      } else if (lockedRef.current && lockMode !== 'off') {
+        bubble = '已锁屏，计时暂停中';
+      } else if (overtimeMode) {
+        bubble = `加班成长中 · 今日 +${todayExp.toFixed(2)} EXP`;
+      } else if (pct >= 100) {
+        bubble = '今日计划工时已满，太棒了！';
+      }
+
+      const nextGoalText = goalNow.nextGoal
+        ? `下个目标：${goalNow.nextGoal.name}（差 ${bankFormatMoney(goalNow.remainingToNext, 2, maskModeRef.current)}）`
+        : '今日所有里程碑均已达成！';
+
+      const miniMode = bankMiniMode(currentBank.settings);
+      void invoke('broadcast_pet_snapshot', {
+        payload: {
+          moneyText: bankFormatMoney(earned, 2, maskModeRef.current),
+          maskMode: maskModeRef.current,
+          activeText: bankFormatDuration(day?.activeSeconds ?? 0),
+          overtimeText: bankFormatDuration(overtimeSec),
+          progress: Math.min(100, Math.round(pct)),
+          active: activeNow,
+          tracking: trackingRef.current,
+          overtime: overtimeMode,
+          locked: lockedRef.current && lockMode !== 'off',
+          motion: currentBank.settings.motion !== false,
+          pose,
+          skin: currentBank.settings.petSkin ?? 'default',
+          customImage: customImageRef.current,
+          miniMode,
+          miniInfo: miniMode !== 'hidden',
+          bubble,
+          theme: currentBank.settings.theme ?? 'deep',
+          countdownText: formatEndCountdown(currentBank.settings.endTime, trackingRef.current),
+          nextGoalText,
+          todayExpText: `+${todayExp.toFixed(2)} EXP`,
+          expWholeCount: Math.floor(todayExp),
+          level: growthNow.level,
+          levelTitle: growthNow.title,
+          nextLevel: growthNow.nextLevel,
+          nextLevelTitle: growthNow.nextTitle,
+          levelProgress: Math.round(growthNow.percent),
+          remainingExpText: `${growthNow.remainingExp.toFixed(1)} EXP`,
+          diligence: diligenceNow,
+          milestoneSeq: milestoneSeqRef.current,
+          levelUpEvent: levelUpEventRef.current,
+        },
+      }).catch(() => {});
+    },
+    [triggerBarSparkle],
+  );
 
   const showToast = useCallback((msg: string) => {
     setStatusNotice(msg);
@@ -462,52 +582,28 @@ export const MainPanel: React.FC = () => {
       }
 
       // Broadcast live snapshot to transparent Pet window
-      const day = currentBank.days[todayKey];
-      const earned = day ? bankDayAmount(day) : 0;
-      const pct = bankProgressPercent(day);
-      const overtimeMode = bankIsOvertimeMode(day, activeNow);
-      let pose = 'character';
-      if (lockedRef.current && lockMode !== 'off') pose = 'tired';
-      else if (!trackingRef.current) pose = signedOffRef.current ? 'celebrate' : 'tired';
-      else if (overtimeMode) pose = 'sprint';
-      else if (pct >= 100) pose = 'celebrate';
-      else if (activeNow) pose = 'working';
-      else pose = 'wave';
-
-      let bubble = '';
-      if (celebrateBubbleRef.current.until > now) {
-        bubble = celebrateBubbleRef.current.text;
-      } else if (lockedRef.current && lockMode !== 'off') {
-        bubble = '已锁屏，计时暂停中';
-      } else if (overtimeMode) {
-        bubble = '进入加班成长模式，注意休息！';
-      } else if (pct >= 100) {
-        bubble = '今日计划工时已满，太棒了！';
-      }
-
-      const miniMode = bankMiniMode(currentBank.settings);
-      void invoke('broadcast_pet_snapshot', {
-        payload: {
-          moneyText: bankFormatMoney(earned, 2, maskModeRef.current),
-          activeText: bankFormatDuration(day?.activeSeconds ?? 0),
-          progress: Math.min(100, Math.round(pct)),
-          active: activeNow,
-          tracking: trackingRef.current,
-          overtime: overtimeMode,
-          locked: lockedRef.current && lockMode !== 'off',
-          pose,
-          skin: currentBank.settings.petSkin ?? 'default',
-          customImage: customImageRef.current,
-          miniMode,
-          miniInfo: miniMode !== 'hidden',
-          bubble,
-          theme: currentBank.settings.theme ?? 'deep',
-        },
-      }).catch(() => {});
+      pushPetSnapshot(currentBank, activeNow, now);
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, [showToast]);
+  }, [showToast, pushPetSnapshot]);
+
+  // Immediate zero-latency push to PetWindow whenever user toggles mask/tracking/skin/mini/theme/motion
+  useEffect(() => {
+    pushPetSnapshot(bank, activeRef.current, Date.now());
+  }, [
+    maskMode,
+    tracking,
+    bank.settings.petSkin,
+    bank.settings.miniMode,
+    bank.settings.miniInfo,
+    bank.settings.theme,
+    bank.settings.motion,
+    bank.settings.endTime,
+    customPetImage,
+    pushPetSnapshot,
+    bank,
+  ]);
 
   const todayKey = bankDate(nowMs);
   const todayDay: DayRecord = useMemo(() => {
@@ -556,6 +652,8 @@ export const MainPanel: React.FC = () => {
     if (count > prev.count && tracking) {
       const newlyUnlocked = goalProgress.unlocked[count - 1];
       const msg = `${newlyUnlocked.name}（¥${newlyUnlocked.value}），已赚到！`;
+      milestoneSeqRef.current += 1;
+      triggerBarSparkle();
       setGoalCelebration(msg);
       showToast(msg);
       celebrateBubbleRef.current = { text: msg, until: Date.now() + 6500 };
@@ -564,7 +662,7 @@ export const MainPanel: React.FC = () => {
       }, 6500);
     }
     seenGoalsRef.current = { day: todayKey, count };
-  }, [goalProgress.unlocked, todayKey, tracking, showToast]);
+  }, [goalProgress.unlocked, todayKey, tracking, showToast, triggerBarSparkle]);
 
   const theme: ThemeMode = bank.settings.theme ?? 'deep';
   const themeClasses = getThemeTokens(theme);
@@ -748,10 +846,15 @@ export const MainPanel: React.FC = () => {
     return mins >= 60 ? `${Math.floor(mins / 60)}小时${mins % 60}分` : `${mins}分钟`;
   }, [goalProgress.nextGoal, goalProgress.remainingToNext, todayDay.hourlyRate]);
 
+  const motionEnabled = bank.settings.motion !== false;
+  const overtimeModeNow = bankIsOvertimeMode(todayDay, isActive && tracking);
+  const todayExpNow = bankGrowthExp(todayOvertime);
+  const mainBarActive = tracking && isActive && !(isLocked && bankLockMode(bank.settings) !== 'off');
+
   return (
     <div
       className={`flex flex-col h-full transition-colors ${themeClasses.root}`}
-      style={{ opacity: Math.max(0.6, Math.min(1, themeAlpha / 100)) }}
+      style={getThemeBackgroundStyle(theme, themeAlpha)}
     >
       {/* Top Header Bar */}
       <header className={`px-3.5 pt-3 pb-2 space-y-2 border-b ${themeClasses.border}`}>
@@ -931,13 +1034,84 @@ export const MainPanel: React.FC = () => {
                   </span>
                   <span className="font-medium tabular-nums">{todayPct.toFixed(1)}%</span>
                 </div>
-                <div className="h-2 rounded-full bg-slate-500/25 overflow-hidden">
+                <div
+                  className={`relative h-2.5 rounded-full bg-slate-500/25 overflow-hidden ${
+                    barSparkle && motionEnabled ? 'progress-sparkle' : ''
+                  }`}
+                >
+                  {/* Milestone quarter ticks */}
+                  {[25, 50, 75].map(mark => (
+                    <span
+                      key={mark}
+                      className="pointer-events-none absolute top-0 bottom-0 w-[1px] bg-white/15 z-10"
+                      style={{ left: `${mark}%` }}
+                    />
+                  ))}
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-sky-500 to-amber-400 transition-all duration-300"
+                    className={`relative h-full rounded-full transition-all duration-500 ${
+                      overtimeModeNow
+                        ? 'bg-gradient-to-r from-amber-500 via-orange-400 to-rose-400'
+                        : mainBarActive
+                          ? 'bg-gradient-to-r from-sky-500 via-cyan-400 to-amber-400'
+                          : 'bg-slate-500/70'
+                    } ${motionEnabled && mainBarActive ? 'progress-shimmer' : ''} ${
+                      motionEnabled && overtimeModeNow && mainBarActive
+                        ? 'progress-overtime-pulse'
+                        : ''
+                    }`}
                     style={{ width: `${todayPct}%` }}
-                  />
+                  >
+                    {motionEnabled && mainBarActive && todayPct > 2 && todayPct < 100 && (
+                      <span className="progress-glow-dot absolute right-0 top-1/2 w-2 h-2 rounded-full bg-white shadow-[0_0_8px_2px_rgba(255,255,255,0.9)]" />
+                    )}
+                  </div>
                 </div>
               </div>
+
+              {/* Live Overtime Growth Strip (auto-expands in overtime mode) */}
+              {overtimeModeNow && (
+                <div className="mt-3 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                      <Sparkles size={13} /> 加班成长实况 · Lv.{growth.level} {growth.title}
+                    </span>
+                    <span className="text-xs font-bold text-amber-200 tabular-nums">
+                      今日 +{todayExpNow.toFixed(2)} EXP
+                    </span>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className={themeClasses.sub}>
+                        距 Lv.{growth.nextLevel}（{growth.nextTitle}）还差 {growth.remainingExp.toFixed(1)} EXP
+                      </span>
+                      <span className="text-amber-300 font-medium tabular-nums">
+                        {growth.percent.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="relative h-2 rounded-full bg-amber-950/50 overflow-hidden">
+                      <div
+                        className={`relative h-full rounded-full bg-gradient-to-r from-amber-500 via-orange-400 to-rose-400 transition-all duration-500 ${
+                          motionEnabled && mainBarActive
+                            ? 'progress-shimmer progress-overtime-pulse'
+                            : ''
+                        }`}
+                        style={{ width: `${Math.max(3, growth.percent)}%` }}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-amber-200/90">
+                    <span>
+                      今日勤奋超过 <strong>{diligence}%</strong> 同行
+                      {growthHistory.beatsMonthRecord
+                        ? ' · 已破本月纪录'
+                        : growthHistory.beatsRecentAvg
+                          ? ' · 高于近30天均值'
+                          : ''}
+                    </span>
+                    <span className={themeClasses.sub}>记得适时休息</span>
+                  </div>
+                </div>
+              )}
 
               <div className="grid grid-cols-3 gap-2 mt-3.5">
                 <div className={`rounded-xl p-2.5 ${themeClasses.subtleBg}`}>

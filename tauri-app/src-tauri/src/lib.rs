@@ -606,19 +606,50 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+fn should_start_hidden() -> bool {
+    let dir = resolve_data_dir();
+    let main_path = dir.join("workbank.json");
+    let bak_path = dir.join("workbank.json.bak");
+    let text = if main_path.exists() {
+        read_json_file(&main_path).ok()
+    } else if bak_path.exists() {
+        read_json_file(&bak_path).ok()
+    } else {
+        // First-time launch with no saved ledger yet: show main panel so user can configure salary
+        return false;
+    };
+    let Some(raw) = text else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return false;
+    };
+    val.get("settings")
+        .and_then(|s| s.get("startHidden"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app.clone());
+        }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(QuittingFlag(AtomicBool::new(false)));
 
+            if !should_start_hidden() {
+                show_main_window(app.handle().clone());
+            }
+
             // Place pet window near bottom-right of primary monitor on first launch
             if let Some(pet) = app.get_webview_window("pet") {
                 if let Ok(Some(mon)) = pet.primary_monitor() {
-                    let size = mon.size();
-                    let x = (size.width as i32 - 230).max(40);
-                    let y = (size.height as i32 - 290).max(40);
+                    let area = mon.work_area();
+                    let x = (area.position.x + area.size.width as i32 - 240).max(area.position.x + 24);
+                    let y = (area.position.y + area.size.height as i32 - 285).max(area.position.y + 24);
                     let _ = pet.set_position(PhysicalPosition::new(x, y));
                 }
             }

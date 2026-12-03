@@ -490,6 +490,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <label className="flex items-center gap-1.5 cursor-pointer">
             <input
               type="checkbox"
+              checked={settings.startHidden !== false}
+              onChange={e => onUpdateSettings({ startHidden: e.target.checked })}
+            />
+            <span>启动时静默仅显示桌宠</span>
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.motion !== false}
+              onChange={e => onUpdateSettings({ motion: e.target.checked })}
+            />
+            <span>启用进度条与桌宠动效</span>
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
               checked={!!settings.alwaysOnTop}
               onChange={e => onUpdateSettings({ alwaysOnTop: e.target.checked })}
             />
