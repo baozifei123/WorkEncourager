@@ -625,22 +625,53 @@ fn clear_custom_pet_image() -> Result<(), String> {
 
 #[tauri::command]
 fn set_pet_scale(app: AppHandle, scale: f64) {
+    resize_pet_anchored(&app, scale, false);
+}
+
+#[tauri::command]
+fn set_pet_expanded(app: AppHandle, expanded: bool, scale: f64) {
+    resize_pet_anchored(&app, scale, expanded);
+}
+
+fn resize_pet_anchored(app: &AppHandle, scale: f64, expanded: bool) {
     let clamped = scale.clamp(0.75, 1.35);
-    if let Some(win) = app.get_webview_window("pet") {
-        let _ = win.set_size(LogicalSize::new(224.0 * clamped, 265.0 * clamped));
-        if let (Ok(pos), Ok(size), Ok(Some(mon))) =
-            (win.outer_position(), win.outer_size(), win.primary_monitor())
-        {
-            let area = mon.work_area();
-            let min_x = area.position.x;
-            let min_y = area.position.y;
-            let max_x = (area.position.x + area.size.width as i32 - size.width as i32).max(min_x);
-            let max_y = (area.position.y + area.size.height as i32 - size.height as i32).max(min_y);
-            let _ = win.set_position(PhysicalPosition::new(
-                pos.x.clamp(min_x, max_x),
-                pos.y.clamp(min_y, max_y),
-            ));
-        }
+    let Some(win) = app.get_webview_window("pet") else {
+        return;
+    };
+    let old_pos = win.outer_position().ok();
+    let old_size = win.outer_size().ok();
+
+    let target_w = if expanded {
+        (224.0 * clamped).max(264.0)
+    } else {
+        224.0 * clamped
+    };
+    let target_h = if expanded {
+        265.0 * clamped + 128.0
+    } else {
+        265.0 * clamped
+    };
+
+    let _ = win.set_size(LogicalSize::new(target_w, target_h));
+
+    if let (Some(op), Some(os), Ok(ns), Ok(Some(mon))) = (
+        old_pos,
+        old_size,
+        win.outer_size(),
+        win.primary_monitor(),
+    ) {
+        let area = mon.work_area();
+        let min_x = area.position.x;
+        let min_y = area.position.y;
+        let max_x = (area.position.x + area.size.width as i32 - ns.width as i32).max(min_x);
+        let max_y = (area.position.y + area.size.height as i32 - ns.height as i32).max(min_y);
+
+        // Anchor bottom & horizontal center so the whale's feet never jump
+        let anchor_bottom = op.y + os.height as i32;
+        let anchor_cx = op.x + (os.width as i32) / 2;
+        let new_x = (anchor_cx - (ns.width as i32) / 2).clamp(min_x, max_x);
+        let new_y = (anchor_bottom - ns.height as i32).clamp(min_y, max_y);
+        let _ = win.set_position(PhysicalPosition::new(new_x, new_y));
     }
 }
 
@@ -787,6 +818,16 @@ fn show_pet_context_menu(
     let sprint_sub = Submenu::with_items(&app, "专注冲刺", true, &[&sprint_25, &sprint_45, &sprint_stop])
         .map_err(|e| e.to_string())?;
 
+    // Fun interaction submenu
+    let fortune_item = MenuItem::with_id(&app, "pet_fortune", "抽今日好运签", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let feed_fish = MenuItem::with_id(&app, "pet_feed_fish", "投喂小鱼干", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let feed_coffee = MenuItem::with_id(&app, "pet_feed_coffee", "请小鲸喝冰美式", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let interact_sub = Submenu::with_items(&app, "互动一下", true, &[&fortune_item, &feed_fish, &feed_coffee])
+        .map_err(|e| e.to_string())?;
+
     // Skin submenu
     let skin_default = CheckMenuItem::with_id(&app, "pet_skin_default", "默认小鲸", true, state.skin == "default", None::<&str>)
         .map_err(|e| e.to_string())?;
@@ -848,6 +889,7 @@ fn show_pet_context_menu(
             &cycle_mask,
             &toggle_track,
             &sep1,
+            &interact_sub,
             &sprint_sub,
             &skin_sub,
             &scale_sub,
@@ -989,6 +1031,15 @@ pub fn run() {
                 "pet_sprint_stop" => {
                     let _ = handle.emit("workbank:pet-action", "stop-sprint");
                 }
+                "pet_fortune" => {
+                    let _ = handle.emit("workbank:pet-interact", "fortune");
+                }
+                "pet_feed_fish" => {
+                    let _ = handle.emit("workbank:pet-interact", "feed-fish");
+                }
+                "pet_feed_coffee" => {
+                    let _ = handle.emit("workbank:pet-interact", "feed-coffee");
+                }
                 "pet_toggle_edge_hide" => {
                     let _ = handle.emit("workbank:pet-action", "toggle-edge-hide");
                 }
@@ -1046,6 +1097,7 @@ pub fn run() {
             get_custom_pet_image,
             clear_custom_pet_image,
             set_pet_scale,
+            set_pet_expanded,
             check_pet_edge_dock,
             set_pet_edge_tucked,
             pick_import_ledger_file,

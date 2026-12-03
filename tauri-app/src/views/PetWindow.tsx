@@ -4,12 +4,16 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   ENCOURAGEMENT_QUOTES,
+  FortuneSlip,
+  HEADPAT_QUOTES,
   MaskMode,
   MiniMode,
   PROGRESS_GLOWS,
   PetSkinId,
   ProgressGlowId,
+  RAPID_POKE_QUOTES,
   ThemeMode,
+  bankDrawFortune,
   bankPetSpriteUrl,
 } from '../lib/bankCore';
 
@@ -109,9 +113,11 @@ const MASK_MODE_TITLES: Record<MaskMode, string> = {
   none: '当前明文 · 点击切至全遮',
 };
 
-interface FloatingExp {
+interface FloatingParticle {
   id: number;
   label: string;
+  tone: 'exp' | 'heart' | 'spark';
+  offsetX: number;
 }
 
 export const PetWindow: React.FC = () => {
@@ -121,28 +127,33 @@ export const PetWindow: React.FC = () => {
   const [hoverCardVisible, setHoverCardVisible] = useState(false);
   const [bouncing, setBouncing] = useState(false);
   const [sparkling, setSparkling] = useState(false);
-  const [celebrateUntil, setCelebrateUntil] = useState<number>(0);
+  const [tempPose, setTempPose] = useState<{ pose: string; until: number } | null>(null);
   const [levelUpBubble, setLevelUpBubble] = useState('');
   const [clickBubble, setClickBubble] = useState('');
-  const [floatingExps, setFloatingExps] = useState<FloatingExp[]>([]);
+  const [activeFortune, setActiveFortune] = useState<FortuneSlip | null>(null);
+  const [particles, setParticles] = useState<FloatingParticle[]>([]);
   const [dockedSide, setDockedSide] = useState<'left' | 'right' | null>(null);
   const [isTucked, setIsTucked] = useState(false);
 
   const quoteIndexRef = useRef(0);
+  const headpatIndexRef = useRef(0);
+  const rapidPokeTimesRef = useRef<number[]>([]);
   const bubbleTimerRef = useRef<number | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const tuckTimerRef = useRef<number | null>(null);
   const clickTimerRef = useRef<number | null>(null);
   const bounceTimerRef = useRef<number | null>(null);
   const sparkleTimerRef = useRef<number | null>(null);
-  const dragStartRef = useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+  const tempPoseTimerRef = useRef<number | null>(null);
+  const dragStartRef = useRef<{ x: number; y: number; relY: number; dragged: boolean } | null>(null);
   const ignoreNextClickUntilRef = useRef<number>(0);
   const moveDebounceRef = useRef<number | null>(null);
   const mountedAtRef = useRef<number>(Date.now());
   const prevExpWholeRef = useRef<number | null>(null);
   const prevMilestoneSeqRef = useRef<number | null>(null);
   const prevLevelUpSeqRef = useRef<number | null>(null);
-  const expParticleSeqRef = useRef<number>(1);
+  const particleSeqRef = useRef<number>(1);
+  const expandedRef = useRef<boolean>(false);
   const snapRef = useRef<PetSnapshot>(snap);
   snapRef.current = snap;
   const dockedSideRef = useRef<'left' | 'right' | null>(dockedSide);
@@ -150,9 +161,82 @@ export const PetWindow: React.FC = () => {
   const isTuckedRef = useRef<boolean>(isTucked);
   isTuckedRef.current = isTucked;
 
+  const spawnParticle = (label: string, tone: FloatingParticle['tone'], offsetX = 0) => {
+    if (snapRef.current.motion === false) return;
+    const id = particleSeqRef.current++;
+    setParticles(curr => [...curr.slice(-4), { id, label, tone, offsetX }]);
+    window.setTimeout(() => {
+      setParticles(curr => curr.filter(item => item.id !== id));
+    }, 2200);
+  };
+
+  const setTemporaryPose = (pose: string, durationMs: number) => {
+    if (tempPoseTimerRef.current) window.clearTimeout(tempPoseTimerRef.current);
+    setTempPose({ pose, until: Date.now() + durationMs });
+    tempPoseTimerRef.current = window.setTimeout(() => {
+      setTempPose(null);
+      tempPoseTimerRef.current = null;
+    }, durationMs);
+  };
+
+  const showBubbleText = (text: string, durationMs = 4200) => {
+    setClickBubble(text);
+    if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
+    bubbleTimerRef.current = window.setTimeout(() => {
+      setClickBubble('');
+      bubbleTimerRef.current = null;
+    }, durationMs);
+  };
+
+  const triggerPetBounce = () => {
+    if (snapRef.current.motion === false) return;
+    if (bounceTimerRef.current) window.clearTimeout(bounceTimerRef.current);
+    setBouncing(false);
+    window.requestAnimationFrame(() => {
+      setBouncing(true);
+      bounceTimerRef.current = window.setTimeout(() => {
+        setBouncing(false);
+        bounceTimerRef.current = null;
+      }, 500);
+    });
+  };
+
+  const triggerSparkle = () => {
+    if (sparkleTimerRef.current) window.clearTimeout(sparkleTimerRef.current);
+    setSparkling(true);
+    sparkleTimerRef.current = window.setTimeout(() => {
+      setSparkling(false);
+      sparkleTimerRef.current = null;
+    }, 2200);
+  };
+
+  const handleDrawFortune = () => {
+    setHoverCardVisible(false);
+    triggerPetBounce();
+    setTemporaryPose('celebrate', 2400);
+    spawnParticle('✨', 'spark', -18);
+    spawnParticle('🎲', 'spark', 18);
+    setActiveFortune(bankDrawFortune());
+  };
+
+  const handleFeedPet = (kind: 'fish' | 'coffee') => {
+    setHoverCardVisible(false);
+    setActiveFortune(null);
+    triggerPetBounce();
+    setTemporaryPose('celebrate', 3200);
+    if (kind === 'coffee') {
+      spawnParticle('☕', 'heart', -14);
+      spawnParticle('💛', 'heart', 14);
+      showBubbleText('咕嘟咕嘟~ 冰美式超提神，陪你一口气冲到底！', 4200);
+    } else {
+      spawnParticle('🐟', 'heart', -14);
+      spawnParticle('💛', 'heart', 14);
+      showBubbleText('嗷呜~ 小鱼干真香！元气满格，今天一定顺顺利利！', 4200);
+    }
+  };
+
   const persistPetPosition = async () => {
-    // Don't overwrite saved position while tucked off-edge
-    if (isTuckedRef.current) return;
+    if (isTuckedRef.current || expandedRef.current) return;
     try {
       const pos = await invoke<{ x: number; y: number } | null>('get_pet_position');
       const action = pos ? `pet-moved:${pos.x},${pos.y}` : 'pet-moved';
@@ -172,23 +256,24 @@ export const PetWindow: React.FC = () => {
     }
   };
 
-  const triggerSparkle = () => {
-    if (sparkleTimerRef.current) window.clearTimeout(sparkleTimerRef.current);
-    setSparkling(true);
-    sparkleTimerRef.current = window.setTimeout(() => {
-      setSparkling(false);
-      sparkleTimerRef.current = null;
-    }, 2200);
-  };
+  const petScale = snap.petScale === 0.8 || snap.petScale === 1.25 ? snap.petScale : 1;
+  const needsExpanded = Boolean(snap.petReminder || activeFortune);
 
-  // Untuck immediately if user turns off edge-hide or an interactive reminder arrives
+  // Dynamically expand pet window upward whenever reminder/fortune card opens, shrink back when closed
   useEffect(() => {
-    if ((!snap.petEdgeHide || snap.petReminder) && isTucked && dockedSide) {
+    if (expandedRef.current === needsExpanded) return;
+    expandedRef.current = needsExpanded;
+    void invoke('set_pet_expanded', { expanded: needsExpanded, scale: petScale }).catch(() => {});
+  }, [needsExpanded, petScale]);
+
+  // Untuck immediately if edge-hide disabled or an interactive card opens
+  useEffect(() => {
+    if ((!snap.petEdgeHide || needsExpanded) && isTucked && dockedSide) {
       setIsTucked(false);
       void invoke('set_pet_edge_tucked', { side: dockedSide, tucked: false }).catch(() => {});
       if (!snap.petEdgeHide) setDockedSide(null);
     }
-  }, [snap.petEdgeHide, snap.petReminder, isTucked, dockedSide]);
+  }, [snap.petEdgeHide, needsExpanded, isTucked, dockedSide]);
 
   useEffect(() => {
     document.body.classList.add('pet-mode');
@@ -197,16 +282,11 @@ export const PetWindow: React.FC = () => {
       const payload = event.payload;
       setSnap(prev => ({ ...prev, ...payload }));
 
-      // Floating +1 EXP particle on every whole overtime EXP gain
       if (typeof payload.expWholeCount === 'number') {
         if (prevExpWholeRef.current !== null && payload.expWholeCount > prevExpWholeRef.current) {
           if (payload.overtime && payload.active && payload.tracking && payload.motion !== false) {
             const diff = payload.expWholeCount - prevExpWholeRef.current;
-            const id = expParticleSeqRef.current++;
-            setFloatingExps(curr => [...curr.slice(-2), { id, label: `+${diff} EXP` }]);
-            window.setTimeout(() => {
-              setFloatingExps(curr => curr.filter(item => item.id !== id));
-            }, 2200);
+            spawnParticle(`+${diff} EXP`, 'exp', 0);
           }
         }
         prevExpWholeRef.current = payload.expWholeCount;
@@ -223,7 +303,7 @@ export const PetWindow: React.FC = () => {
         if (prevLevelUpSeqRef.current !== null && payload.levelUpEvent.seq > prevLevelUpSeqRef.current) {
           const msg = `升级！Lv.${payload.levelUpEvent.level} ${payload.levelUpEvent.title}`;
           setLevelUpBubble(msg);
-          setCelebrateUntil(Date.now() + 4200);
+          setTemporaryPose('celebrate', 4200);
           if (payload.motion !== false) triggerSparkle();
           window.setTimeout(() => {
             setLevelUpBubble(curr => (curr === msg ? '' : curr));
@@ -232,6 +312,16 @@ export const PetWindow: React.FC = () => {
         prevLevelUpSeqRef.current = payload.levelUpEvent.seq;
       } else if (prevLevelUpSeqRef.current === null) {
         prevLevelUpSeqRef.current = 0;
+      }
+    });
+
+    const unlistenInteract = listen<string>('workbank:pet-interact', event => {
+      if (event.payload === 'fortune') {
+        handleDrawFortune();
+      } else if (event.payload === 'feed-fish') {
+        handleFeedPet('fish');
+      } else if (event.payload === 'feed-coffee') {
+        handleFeedPet('coffee');
       }
     });
 
@@ -245,7 +335,9 @@ export const PetWindow: React.FC = () => {
       const win = getCurrentWindow();
       void win
         .onMoved(() => {
-          if (Date.now() - mountedAtRef.current < 1200 || isTuckedRef.current) return;
+          if (Date.now() - mountedAtRef.current < 1200 || isTuckedRef.current || expandedRef.current) {
+            return;
+          }
           if (moveDebounceRef.current) window.clearTimeout(moveDebounceRef.current);
           moveDebounceRef.current = window.setTimeout(() => {
             moveDebounceRef.current = null;
@@ -269,9 +361,11 @@ export const PetWindow: React.FC = () => {
       if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
       if (bounceTimerRef.current) window.clearTimeout(bounceTimerRef.current);
       if (sparkleTimerRef.current) window.clearTimeout(sparkleTimerRef.current);
+      if (tempPoseTimerRef.current) window.clearTimeout(tempPoseTimerRef.current);
       if (moveDebounceRef.current) window.clearTimeout(moveDebounceRef.current);
       if (unlistenMove) unlistenMove();
       void unlistenSnap.then(fn => fn());
+      void unlistenInteract.then(fn => fn());
     };
   }, []);
 
@@ -300,7 +394,7 @@ export const PetWindow: React.FC = () => {
     }
     setHoverCardVisible(false);
 
-    if (snapRef.current.petEdgeHide && !snapRef.current.petReminder) {
+    if (snapRef.current.petEdgeHide && !expandedRef.current) {
       if (tuckTimerRef.current) window.clearTimeout(tuckTimerRef.current);
       tuckTimerRef.current = window.setTimeout(async () => {
         tuckTimerRef.current = null;
@@ -320,41 +414,54 @@ export const PetWindow: React.FC = () => {
     }
   };
 
-  const triggerPetBounce = () => {
-    if (snap.motion === false) return;
-    if (bounceTimerRef.current) window.clearTimeout(bounceTimerRef.current);
-    setBouncing(false);
-    window.requestAnimationFrame(() => {
-      setBouncing(true);
-      bounceTimerRef.current = window.setTimeout(() => {
-        setBouncing(false);
-        bounceTimerRef.current = null;
-      }, 500);
-    });
-  };
+  const handlePetSingleTap = (relY: number) => {
+    const now = Date.now();
+    rapidPokeTimesRef.current = [...rapidPokeTimesRef.current.filter(t => now - t < 2000), now];
 
-  const showClickEncouragement = () => {
+    // 5-tap rapid-poke Easter egg!
+    if (rapidPokeTimesRef.current.length >= 5) {
+      rapidPokeTimesRef.current = [];
+      triggerPetBounce();
+      setTemporaryPose('fight', 3000);
+      spawnParticle('✨', 'spark', -20);
+      spawnParticle('⚡', 'spark', 0);
+      spawnParticle('✨', 'spark', 20);
+      const text = RAPID_POKE_QUOTES[quoteIndexRef.current % RAPID_POKE_QUOTES.length];
+      quoteIndexRef.current += 1;
+      showBubbleText(text, 4000);
+      return;
+    }
+
+    // Upper-body click => Headpat!
+    if (relY < 0.46) {
+      triggerPetBounce();
+      setTemporaryPose('celebrate', 2200);
+      spawnParticle('💛', 'heart', -12);
+      spawnParticle('✨', 'spark', 14);
+      const text = HEADPAT_QUOTES[headpatIndexRef.current % HEADPAT_QUOTES.length];
+      headpatIndexRef.current += 1;
+      showBubbleText(text, 3800);
+      return;
+    }
+
+    // Lower-body click => Standard warm encouragement
     triggerPetBounce();
+    const cur = snapRef.current;
     const pool = [...ENCOURAGEMENT_QUOTES];
-    if (snap.isPayday) {
+    if (cur.isPayday) {
       pool.unshift('今天是发薪日！辛苦付出都有回报，犒劳一下自己吧！');
-    } else if (snap.sprintActive && snap.sprintRemainingText) {
-      pool.unshift(`专注冲刺进行中（剩余 ${snap.sprintRemainingText}），稳住节奏！`);
-    } else if (snap.overtime) {
-      pool.unshift(`加班成长中！今日已攒 ${snap.todayExpText || '+0 EXP'}，记得早点休息。`);
-    } else if (snap.progress >= 100) {
+    } else if (cur.sprintActive && cur.sprintRemainingText) {
+      pool.unshift(`专注冲刺进行中（剩余 ${cur.sprintRemainingText}），稳住节奏！`);
+    } else if (cur.overtime) {
+      pool.unshift(`加班成长中！今日已攒 ${cur.todayExpText || '+0 EXP'}，记得早点休息。`);
+    } else if (cur.progress >= 100) {
       pool.unshift('今日计划工时已满，太棒了，准备收工吧！');
-    } else if (!snap.tracking) {
+    } else if (!cur.tracking) {
       pool.unshift('计时已暂停，双击我随时打开工时面板。');
     }
     const text = pool[quoteIndexRef.current % pool.length];
     quoteIndexRef.current += 1;
-    setClickBubble(text);
-    if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
-    bubbleTimerRef.current = window.setTimeout(() => {
-      setClickBubble('');
-      bubbleTimerRef.current = null;
-    }, 4200);
+    showBubbleText(text, 4200);
   };
 
   const handleToggleMain = async () => {
@@ -375,9 +482,11 @@ export const PetWindow: React.FC = () => {
     sendAction('cycle-mask');
   };
 
-  const handlePetMouseDown = (e: React.MouseEvent) => {
+  const handlePetMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    dragStartRef.current = { x: e.clientX, y: e.clientY, dragged: false };
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relY = rect.height > 0 ? (e.clientY - rect.top) / rect.height : 0.5;
+    dragStartRef.current = { x: e.clientX, y: e.clientY, relY, dragged: false };
   };
 
   const handlePetMouseMove = (e: React.MouseEvent) => {
@@ -413,6 +522,7 @@ export const PetWindow: React.FC = () => {
       return;
     }
 
+    const relY = start.relY;
     if (clickTimerRef.current) {
       window.clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
@@ -420,7 +530,7 @@ export const PetWindow: React.FC = () => {
     }
     clickTimerRef.current = window.setTimeout(() => {
       clickTimerRef.current = null;
-      showClickEncouragement();
+      handlePetSingleTap(relY);
     }, 220);
   };
 
@@ -453,7 +563,6 @@ export const PetWindow: React.FC = () => {
   };
 
   const motionEnabled = snap.motion !== false;
-  const petScale = snap.petScale === 0.8 || snap.petScale === 1.25 ? snap.petScale : 1;
   const imgW = Math.round(144 * petScale);
   const imgH = Math.round(160 * petScale);
 
@@ -463,22 +572,21 @@ export const PetWindow: React.FC = () => {
     effectiveMiniMode === 'always' || (effectiveMiniMode === 'hover' && hovered);
 
   const isCustomSkin = snap.skin === 'custom' && !!snap.customImage;
-  const celebratingNow = celebrateUntil > Date.now();
-  const poseName = celebratingNow
-    ? 'celebrate'
+  const activeTempPose = tempPose && tempPose.until > Date.now() ? tempPose.pose : null;
+  const poseName = activeTempPose
+    ? activeTempPose
     : snap.petReminder?.kind === 'rest'
       ? 'wave'
       : blinking
         ? 'blink'
         : snap.pose || 'character';
 
-  // Uses bankPetSpriteUrl — correctly handles warm-assistant / armored-whale without whale- prefix!
   const imgSrc = bankPetSpriteUrl(snap.skin, poseName, snap.customImage);
 
   const displayBubble = levelUpBubble || clickBubble || snap.bubble;
   const activeReminder = snap.petReminder;
   const showHoverSummary =
-    hoverCardVisible && !activeReminder && !levelUpBubble && !clickBubble;
+    hoverCardVisible && !activeReminder && !activeFortune && !levelUpBubble && !clickBubble;
   const currentMaskMode: MaskMode = snap.maskMode ?? 'partial';
 
   const isOvertime = Boolean(snap.overtime);
@@ -500,28 +608,28 @@ export const PetWindow: React.FC = () => {
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onContextMenu={handleOpenNativeContextMenu}
-      title="拖动移动 · 单击听鼓励 · 双击展开面板 · 右键菜单"
+      title="摸头贴贴 · 轻拍听鼓励 · 连拍5次彩蛋 · 双击开面板 · 右键菜单"
     >
-      {/* Top Overlay Area: Interactive Reminder > Hover Summary > Speech Bubble */}
-      <div className="w-full px-1.5 min-h-[44px] flex flex-col items-center justify-end mb-0.5">
+      {/* Top Overlay Area: Expanded Interactive Reminder / Fortune Card OR Compact Bubble */}
+      <div className="w-full px-2 flex flex-col items-center justify-end mb-1">
         {activeReminder ? (
-          <div className="w-full max-w-[214px] px-2.5 py-2 rounded-xl bg-slate-950/95 border border-emerald-400/60 text-[10px] leading-snug text-slate-100 shadow-xl backdrop-blur space-y-1.5">
-            <div className="font-semibold text-emerald-300">{activeReminder.title}</div>
-            <div className="text-slate-300">{activeReminder.body}</div>
+          <div className="w-full max-w-[244px] px-3 py-2.5 rounded-2xl bg-slate-950/96 border border-emerald-400/65 text-[11px] leading-snug text-slate-100 shadow-2xl backdrop-blur space-y-2">
+            <div className="font-bold text-emerald-300">{activeReminder.title}</div>
+            <div className="text-slate-200 leading-relaxed">{activeReminder.body}</div>
             <div className="flex gap-1.5 pt-0.5">
               {activeReminder.kind === 'rest' && (
                 <>
                   <button
                     type="button"
                     onClick={() => sendAction('rest-ack')}
-                    className="flex-1 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-medium cursor-pointer"
+                    className="flex-1 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
                   >
                     喝口水休息
                   </button>
                   <button
                     type="button"
                     onClick={() => sendAction('rest-snooze')}
-                    className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
                   >
                     延后10分
                   </button>
@@ -532,14 +640,14 @@ export const PetWindow: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => sendAction('end-signoff')}
-                    className="flex-1 py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-medium cursor-pointer"
+                    className="flex-1 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
                   >
                     收工签章
                   </button>
                   <button
                     type="button"
                     onClick={() => sendAction('dismiss-reminder')}
-                    className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                    className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
                   >
                     再忙一会
                   </button>
@@ -549,11 +657,45 @@ export const PetWindow: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => sendAction('dismiss-reminder')}
-                  className="w-full py-1 rounded-md bg-amber-600/85 hover:bg-amber-500 text-white font-medium cursor-pointer"
+                  className="w-full py-1.5 rounded-lg bg-amber-600/90 hover:bg-amber-500 text-white font-semibold cursor-pointer"
                 >
                   收到，注意休息
                 </button>
               )}
+            </div>
+          </div>
+        ) : activeFortune ? (
+          <div className="w-full max-w-[244px] px-3 py-2.5 rounded-2xl bg-slate-950/96 border border-amber-400/65 text-[11px] leading-snug text-slate-100 shadow-2xl backdrop-blur space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold text-amber-300">🎲 今日好运签</span>
+              <span className="px-2 py-0.5 rounded-full bg-rose-500/25 border border-rose-400/50 text-rose-200 text-[10px] font-bold">
+                {activeFortune.rank}
+              </span>
+            </div>
+            <div className="text-[10.5px] text-emerald-300">
+              <span className="font-semibold">宜：</span>
+              {activeFortune.good}
+            </div>
+            <div className="text-[10.5px] text-rose-300/90">
+              <span className="font-semibold">忌：</span>
+              {activeFortune.avoid}
+            </div>
+            <div className="text-[10.5px] text-slate-300 pt-0.5">{activeFortune.quote}</div>
+            <div className="flex gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={handleDrawFortune}
+                className="flex-1 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10.5px] cursor-pointer"
+              >
+                再抽一签
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveFortune(null)}
+                className="flex-1 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[10.5px] font-semibold cursor-pointer"
+              >
+                收下好运
+              </button>
             </div>
           </div>
         ) : showHoverSummary ? (
@@ -604,37 +746,72 @@ export const PetWindow: React.FC = () => {
         )}
       </div>
 
-      {/* Pet Character + Floating +1 EXP particles */}
-      <div
-        className={`relative flex items-center justify-center cursor-grab active:cursor-grabbing ${
-          bouncing ? 'pet-bounce' : motionEnabled ? 'pet-float' : ''
-        }`}
-        onMouseDown={handlePetMouseDown}
-        onMouseMove={handlePetMouseMove}
-        onMouseUp={handlePetMouseUp}
-        onDoubleClick={handleDoubleClick}
-      >
-        {floatingExps.map(item => (
-          <span
-            key={item.id}
-            className="exp-float-up pointer-events-none absolute top-2 left-1/2 z-20 px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-300/60 text-[11px] font-bold text-amber-200 shadow-md whitespace-nowrap"
-          >
-            {item.label}
-          </span>
-        ))}
+      {/* Pet Character + Hover Side Quick Buttons (Fortune + Feed) + Floating Particles */}
+      <div className="relative flex items-center justify-center">
+        {/* Minimal Hover Side Micro-Buttons: Fortune Slip & Feed */}
+        {hovered && !needsExpanded && !isTucked && (
+          <div className="absolute -right-7 top-1/2 -translate-y-1/2 z-30 flex flex-col gap-1.5">
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation();
+                handleDrawFortune();
+              }}
+              title="抽今日好运签"
+              className="w-7 h-7 rounded-full bg-slate-900/90 hover:bg-amber-500/30 border border-amber-400/50 text-sm flex items-center justify-center shadow-lg cursor-pointer transition-transform hover:scale-110"
+            >
+              🎲
+            </button>
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation();
+                handleFeedPet('fish');
+              }}
+              title="投喂小鱼干"
+              className="w-7 h-7 rounded-full bg-slate-900/90 hover:bg-sky-500/30 border border-sky-400/50 text-sm flex items-center justify-center shadow-lg cursor-pointer transition-transform hover:scale-110"
+            >
+              🐟
+            </button>
+          </div>
+        )}
 
-        <img
-          src={imgSrc}
-          alt="工时小鲸"
-          draggable={false}
-          style={{ width: `${imgW}px`, height: `${imgH}px` }}
-          className={`object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.45)] ${
-            isCustomSkin ? 'rounded-2xl' : ''
+        <div
+          className={`relative flex items-center justify-center cursor-grab active:cursor-grabbing ${
+            bouncing ? 'pet-bounce' : motionEnabled ? 'pet-float' : ''
           }`}
-          onError={e => {
-            (e.currentTarget as HTMLImageElement).src = '/assets/whale-character.png';
-          }}
-        />
+          onMouseDown={handlePetMouseDown}
+          onMouseMove={handlePetMouseMove}
+          onMouseUp={handlePetMouseUp}
+          onDoubleClick={handleDoubleClick}
+        >
+          {particles.map(item => (
+            <span
+              key={item.id}
+              style={{ marginLeft: `${item.offsetX}px` }}
+              className={`exp-float-up pointer-events-none absolute top-2 left-1/2 z-20 whitespace-nowrap ${
+                item.tone === 'exp'
+                  ? 'px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-300/60 text-[11px] font-bold text-amber-200 shadow-md'
+                  : 'text-base drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]'
+              }`}
+            >
+              {item.label}
+            </span>
+          ))}
+
+          <img
+            src={imgSrc}
+            alt="工时小鲸"
+            draggable={false}
+            style={{ width: `${imgW}px`, height: `${imgH}px` }}
+            className={`object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.45)] ${
+              isCustomSkin ? 'rounded-2xl' : ''
+            }`}
+            onError={e => {
+              (e.currentTarget as HTMLImageElement).src = '/assets/whale-character.png';
+            }}
+          />
+        </div>
       </div>
 
       {/* Split-Zone Mini Info Pill with Embedded Liquid Progress Rail */}
@@ -667,7 +844,6 @@ export const PetWindow: React.FC = () => {
               </div>
             </div>
 
-            {/* LEFT ZONE: Click Money to Cycle Mask */}
             <button
               type="button"
               onClick={handleCycleMaskFromMini}
@@ -692,7 +868,6 @@ export const PetWindow: React.FC = () => {
 
             <div className="relative z-10 w-[1px] my-1.5 bg-slate-600/50" />
 
-            {/* RIGHT ZONE: Sprint Countdown OR Overtime +EXP OR Normal % */}
             <button
               type="button"
               onClick={() => void handleToggleMain()}

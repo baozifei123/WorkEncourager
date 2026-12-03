@@ -11,6 +11,7 @@ import {
   bankDayAmount,
   bankDayExp,
   bankDiligencePercentile,
+  bankDrawFortune,
   bankFormatMoney,
   bankGoalProgress,
   bankGrowthHistoryContext,
@@ -20,6 +21,7 @@ import {
   bankMiniMode,
   bankMonth,
   bankMonthRange,
+  bankMorningGreeting,
   bankOvertime,
   bankParseCustomGoals,
   bankPaydayCountdown,
@@ -377,6 +379,16 @@ describe('bankCore', () => {
       expect(res.merged.days['2026-12-01'].activeSeconds).toBe(5400);
       expect(res.merged.days['2026-12-02'].activeSeconds).toBe(7200);
       expect(res.merged.days['2026-11-30'].activeSeconds).toBe(3600);
+    });
+
+    it('draws deterministic fortune slips and formats morning greetings', () => {
+      const slip = bankDrawFortune(0);
+      expect(slip.rank).toBe('上上签');
+      expect(slip.good.length).toBeGreaterThan(0);
+      expect(slip.avoid.length).toBeGreaterThan(0);
+
+      expect(bankMorningGreeting('2026-12-04')).toContain('周五');
+      expect(bankMorningGreeting('2026-12-03', '距发薪 7 天')).toContain('距发薪 7 天');
     });
   });
 });

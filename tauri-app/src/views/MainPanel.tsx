@@ -53,6 +53,7 @@ import {
   bankMergeLedgers,
   bankMiniMode,
   bankMonth,
+  bankMorningGreeting,
   bankNextMaskMode,
   bankNextMiniMode,
   bankNextPetScale,
@@ -153,6 +154,10 @@ export const MainPanel: React.FC = () => {
   const restSnoozeUntilRef = useRef<number>(0);
   const endReminderDayRef = useRef<string>('');
   const ot2hReminderDayRef = useRef<string>('');
+  const morningGreetDayRef = useRef<string>('');
+  const lunchGreetDayRef = useRef<string>('');
+  const lateNightGreetDayRef = useRef<string>('');
+  const wasLongIdleRef = useRef<boolean>(false);
 
   // Refs to prevent stale closures inside timers/listeners
   const bankRef = useRef<WorkBank>(bank);
@@ -660,6 +665,9 @@ export const MainPanel: React.FC = () => {
       let activeNow = false;
       if (trackingRef.current && !(lockMode !== 'off' && lockedRef.current)) {
         activeNow = sample ? sample.idle_ms < IDLE_LIMIT_MS : true;
+        if (sample && sample.idle_ms >= 15 * 60 * 1000) {
+          wasLongIdleRef.current = true;
+        }
       }
       setIsActive(activeNow);
 
@@ -730,6 +738,45 @@ export const MainPanel: React.FC = () => {
               },
             );
           }
+        }
+
+        // Track long idle (> 15 min) for welcome-back wave
+        if (wasLongIdleRef.current) {
+          wasLongIdleRef.current = false;
+          celebrateBubbleRef.current = {
+            text: '欢迎回来！小鲸一直在等你，继续稳稳推进~',
+            until: now + 5000,
+          };
+        }
+
+        // Morning greeting (once per day on first active moment)
+        if (morningGreetDayRef.current !== todayKey) {
+          morningGreetDayRef.current = todayKey;
+          const pd = bankPaydayCountdown(todayKey, currentBank.settings.paydayDay);
+          celebrateBubbleRef.current = {
+            text: bankMorningGreeting(todayKey, pd.enabled ? pd.label : undefined),
+            until: now + 6000,
+          };
+        }
+
+        // Lunch gentle nudge (12:00 - 12:35, once per day)
+        const nowHour = new Date(now).getHours();
+        const nowMin = new Date(now).getMinutes();
+        if (nowHour === 12 && nowMin <= 35 && lunchGreetDayRef.current !== todayKey) {
+          lunchGreetDayRef.current = todayKey;
+          celebrateBubbleRef.current = {
+            text: '到午饭点啦，记得吃顿热乎的再继续！',
+            until: now + 6000,
+          };
+        }
+
+        // Late-night gentle companionship (21:00+, once per day)
+        if (nowHour >= 21 && lateNightGreetDayRef.current !== todayKey) {
+          lateNightGreetDayRef.current = todayKey;
+          celebrateBubbleRef.current = {
+            text: '夜深了还在坚持，小鲸陪你收尾，早点休息哦~',
+            until: now + 6500,
+          };
         }
 
         // 2-hour overtime gentle care reminder (once per day)
