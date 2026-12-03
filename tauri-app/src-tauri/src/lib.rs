@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 struct QuittingFlag(AtomicBool);
@@ -62,6 +62,41 @@ fn encode_base64(input: &[u8]) -> String {
         });
     }
     out
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.len() % 4 != 0 {
+        return Err("Base64 长度无效".into());
+    }
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for chunk in clean.chunks_exact(4) {
+        let a = val(chunk[0]).ok_or_else(|| "Base64 字符无效".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "Base64 字符无效".to_string())?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2]).ok_or_else(|| "Base64 字符无效".to_string())?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3]).ok_or_else(|| "Base64 字符无效".to_string())?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn detect_image_mime(bytes: &[u8], path: Option<&Path>) -> &'static str {
@@ -589,6 +624,114 @@ fn clear_custom_pet_image() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_pet_scale(app: AppHandle, scale: f64) {
+    let clamped = scale.clamp(0.75, 1.35);
+    if let Some(win) = app.get_webview_window("pet") {
+        let _ = win.set_size(LogicalSize::new(224.0 * clamped, 265.0 * clamped));
+        if let (Ok(pos), Ok(size), Ok(Some(mon))) =
+            (win.outer_position(), win.outer_size(), win.primary_monitor())
+        {
+            let area = mon.work_area();
+            let min_x = area.position.x;
+            let min_y = area.position.y;
+            let max_x = (area.position.x + area.size.width as i32 - size.width as i32).max(min_x);
+            let max_y = (area.position.y + area.size.height as i32 - size.height as i32).max(min_y);
+            let _ = win.set_position(PhysicalPosition::new(
+                pos.x.clamp(min_x, max_x),
+                pos.y.clamp(min_y, max_y),
+            ));
+        }
+    }
+}
+
+#[tauri::command]
+fn check_pet_edge_dock(app: AppHandle) -> Option<String> {
+    let win = app.get_webview_window("pet")?;
+    let pos = win.outer_position().ok()?;
+    let size = win.outer_size().ok()?;
+    let mon = win.primary_monitor().ok()??;
+    let area = mon.work_area();
+    let threshold = (28.0 * mon.scale_factor()).round() as i32;
+    let left_edge = area.position.x;
+    let right_edge = area.position.x + area.size.width as i32;
+
+    if pos.x <= left_edge + threshold {
+        Some("left".into())
+    } else if pos.x + size.width as i32 >= right_edge - threshold {
+        Some("right".into())
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+fn set_pet_edge_tucked(app: AppHandle, side: String, tucked: bool) {
+    let Some(win) = app.get_webview_window("pet") else {
+        return;
+    };
+    let (Ok(pos), Ok(size), Ok(Some(mon))) =
+        (win.outer_position(), win.outer_size(), win.primary_monitor())
+    else {
+        return;
+    };
+    let area = mon.work_area();
+    let peek = (68.0 * mon.scale_factor()).round() as i32;
+    let left_edge = area.position.x;
+    let right_edge = area.position.x + area.size.width as i32;
+    let w = size.width as i32;
+
+    let target_x = match (side.as_str(), tucked) {
+        ("left", true) => left_edge - (w - peek).max(0),
+        ("left", false) => left_edge,
+        ("right", true) => right_edge - peek.min(w),
+        ("right", false) => right_edge - w,
+        _ => return,
+    };
+    let _ = win.set_position(PhysicalPosition::new(target_x, pos.y));
+}
+
+#[tauri::command]
+fn pick_import_ledger_file(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("选择要导入的工时银行账本 (workbank.json)")
+        .add_filter("JSON 账本文件", &["json"])
+        .blocking_pick_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("无效文件路径: {e}"))?;
+    let text = read_json_file(&path)?;
+    Ok(Some(text))
+}
+
+#[tauri::command]
+fn save_binary_file(
+    app: AppHandle,
+    default_name: String,
+    filter_name: String,
+    extension: String,
+    base64_data: String,
+) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_file_name(&default_name)
+        .add_filter(&filter_name, &[extension.as_str()])
+        .blocking_save_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path_str = file_path.to_string();
+    let bytes = decode_base64(&base64_data)?;
+    fs::write(&path_str, bytes).map_err(|e| format!("保存文件失败: {e}"))?;
+    Ok(Some(path_str))
+}
+
+#[tauri::command]
 fn broadcast_pet_snapshot(app: AppHandle, payload: serde_json::Value) {
     let _ = app.emit("workbank:pet-snapshot", payload);
 }
@@ -740,6 +883,11 @@ pub fn run() {
             import_custom_pet_image,
             get_custom_pet_image,
             clear_custom_pet_image,
+            set_pet_scale,
+            check_pet_edge_dock,
+            set_pet_edge_tucked,
+            pick_import_ledger_file,
+            save_binary_file,
             quit_app
         ])
         .build(tauri::generate_context!())

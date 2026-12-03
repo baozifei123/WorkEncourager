@@ -75,12 +75,23 @@ export interface BankSettings {
   progressGlow?: ProgressGlowId;
   restAckCount?: number;
   signOffCount?: number;
+  petScale?: 0.8 | 1 | 1.25;
+  petEdgeHide?: boolean;
+  paydayDay?: number;
+}
+
+export interface CompLeaveEntry {
+  id: string;
+  date: string;
+  days: number;
+  note: string;
 }
 
 export interface WorkBank {
   version: number;
   settings: BankSettings;
   days: Record<string, DayRecord>;
+  compLeaveEntries?: CompLeaveEntry[];
 }
 
 export interface PeriodRange {
@@ -1236,4 +1247,189 @@ export function bankAchievements(
       progressText: `${Math.min(signOff, 5)}/5 次`,
     },
   ];
+}
+
+/* ── 皮肤路径解析（修复 warm-assistant / armored-whale 无 whale- 前缀问题） ── */
+
+export function bankPetSpriteUrl(
+  skin: PetSkinId | undefined,
+  pose: string,
+  customImage?: string | null,
+): string {
+  const safePose = pose || 'character';
+  if (skin === 'custom' && customImage) {
+    return customImage;
+  }
+  if (skin === 'warm-assistant' || skin === 'armored-whale') {
+    return `${PET_SKINS[skin].basePath}/${safePose}.png`;
+  }
+  return `/assets/whale-${safePose}.png`;
+}
+
+export function bankPetAvatarUrl(
+  skin: PetSkinId | undefined,
+  customImage?: string | null,
+): string {
+  if (skin === 'custom' && customImage) {
+    return customImage;
+  }
+  if (skin === 'warm-assistant' || skin === 'armored-whale') {
+    return `${PET_SKINS[skin].basePath}/character.png`;
+  }
+  return '/assets/whale-face.png';
+}
+
+export function bankPetScale(settings?: Partial<BankSettings>): 0.8 | 1 | 1.25 {
+  const s = settings?.petScale;
+  if (s === 0.8 || s === 1.25) return s;
+  return 1;
+}
+
+export function bankNextPetScale(scale: 0.8 | 1 | 1.25): 0.8 | 1 | 1.25 {
+  return scale === 0.8 ? 1 : scale === 1 ? 1.25 : 0.8;
+}
+
+/* ── 发薪日倒计时 ── */
+
+export interface PaydayInfo {
+  enabled: boolean;
+  isPayday: boolean;
+  daysLeft: number;
+  label: string;
+}
+
+export function bankPaydayCountdown(todayKey: string, paydayDay?: number): PaydayInfo {
+  const dayNum = Math.floor(Number(paydayDay) || 0);
+  if (dayNum < 1 || dayNum > 31) {
+    return { enabled: false, isPayday: false, daysLeft: 0, label: '' };
+  }
+  const today = bankHistoryDate(todayKey);
+  if (!today) {
+    return { enabled: false, isPayday: false, daysLeft: 0, label: '' };
+  }
+  const y = today.getFullYear();
+  const m = today.getMonth();
+  const lastDayThisMonth = new Date(y, m + 1, 0).getDate();
+  const targetThisMonth = new Date(y, m, Math.min(dayNum, lastDayThisMonth));
+
+  if (targetThisMonth.getTime() === today.getTime()) {
+    return { enabled: true, isPayday: true, daysLeft: 0, label: '今天发薪日' };
+  }
+  let target = targetThisMonth;
+  if (target.getTime() < today.getTime()) {
+    const lastDayNextMonth = new Date(y, m + 2, 0).getDate();
+    target = new Date(y, m + 1, Math.min(dayNum, lastDayNextMonth));
+  }
+  const daysLeft = Math.max(0, Math.round((target.getTime() - today.getTime()) / 86_400_000));
+  return {
+    enabled: true,
+    isPayday: false,
+    daysLeft,
+    label: `距发薪 ${daysLeft} 天`,
+  };
+}
+
+/* ── 调休核销台账（独立扣减剩余参考调休，不改写历史工时与经验） ── */
+
+export interface CompLeaveSummary {
+  earnedDays: number;
+  usedDays: number;
+  remainingDays: number;
+}
+
+export function bankCompLeaveSummary(
+  totalOvertimeSeconds: number,
+  dayHours: number,
+  entries?: CompLeaveEntry[],
+): CompLeaveSummary {
+  const safeDayHours = Math.max(0.5, Number(dayHours) || 8);
+  const earnedDays = Math.max(0, totalOvertimeSeconds) / 3600 / safeDayHours;
+  const usedDays = (entries || []).reduce(
+    (sum, item) => sum + Math.max(0, Number(item.days) || 0),
+    0,
+  );
+  return {
+    earnedDays,
+    usedDays,
+    remainingDays: Math.max(0, earnedDays - usedDays),
+  };
+}
+
+/* ── 账本导入与智能合并 ── */
+
+export function bankMergeLedgers(
+  current: WorkBank,
+  incomingRaw: Partial<WorkBank>,
+  mode: 'merge' | 'replace',
+): { merged: WorkBank; addedDays: number; updatedDays: number } {
+  const incomingDays = incomingRaw.days && typeof incomingRaw.days === 'object' ? incomingRaw.days : {};
+  const incomingComp = Array.isArray(incomingRaw.compLeaveEntries)
+    ? incomingRaw.compLeaveEntries
+    : [];
+
+  if (mode === 'replace') {
+    const cleanDays: Record<string, DayRecord> = {};
+    let count = 0;
+    for (const [k, v] of Object.entries(incomingDays)) {
+      if (bankValidDate(k) && v && typeof v.activeSeconds === 'number') {
+        cleanDays[k] = v;
+        count++;
+      }
+    }
+    return {
+      merged: {
+        version: incomingRaw.version ?? 1,
+        settings: { ...defaultSettings(), ...(incomingRaw.settings ?? {}) },
+        days: cleanDays,
+        compLeaveEntries: incomingComp,
+      },
+      addedDays: count,
+      updatedDays: 0,
+    };
+  }
+
+  // Smart merge: preserve existing dates, keep longer activeSeconds on overlap, combine manual entries
+  const nextDays: Record<string, DayRecord> = { ...current.days };
+  let addedDays = 0;
+  let updatedDays = 0;
+
+  for (const [k, inc] of Object.entries(incomingDays)) {
+    if (!bankValidDate(k) || !inc || typeof inc.activeSeconds !== 'number') continue;
+    const cur = nextDays[k];
+    if (!cur) {
+      nextDays[k] = inc;
+      addedDays++;
+    } else if (inc.activeSeconds > cur.activeSeconds + 0.5) {
+      const mergedNotes = [...(cur.manualEntries ?? [])];
+      const existingKeys = new Set(mergedNotes.map(n => `${n.time ?? ''}|${n.minutes}|${n.note}`));
+      for (const n of inc.manualEntries ?? []) {
+        const sig = `${n.time ?? ''}|${n.minutes}|${n.note}`;
+        if (!existingKeys.has(sig)) mergedNotes.push(n);
+      }
+      nextDays[k] = {
+        ...inc,
+        manualEntries: mergedNotes.length > 0 ? mergedNotes : undefined,
+      };
+      updatedDays++;
+    }
+  }
+
+  const mergedComp = [...(current.compLeaveEntries ?? [])];
+  const compIds = new Set(mergedComp.map(c => c.id));
+  for (const c of incomingComp) {
+    if (c && c.id && !compIds.has(c.id)) {
+      mergedComp.push(c);
+      compIds.add(c.id);
+    }
+  }
+
+  return {
+    merged: {
+      ...current,
+      days: nextDays,
+      compLeaveEntries: mergedComp,
+    },
+    addedDays,
+    updatedDays,
+  };
 }

@@ -7,6 +7,7 @@ import {
   bankAllSeasons,
   bankAutoMaskTarget,
   bankCareerProfile,
+  bankCompLeaveSummary,
   bankDayAmount,
   bankDayExp,
   bankDiligencePercentile,
@@ -15,13 +16,17 @@ import {
   bankGrowthHistoryContext,
   bankGrowthProfile,
   bankMaxFullDayStreak,
+  bankMergeLedgers,
   bankMiniMode,
   bankMonth,
   bankMonthRange,
   bankOvertime,
   bankParseCustomGoals,
+  bankPaydayCountdown,
   bankPeriodComparison,
   bankPeriodTotals,
+  bankPetAvatarUrl,
+  bankPetSpriteUrl,
   bankPreviousRange,
   bankSeasonProfile,
   bankSnapshotForDate,
@@ -29,6 +34,7 @@ import {
   bankUnlockedGlows,
   bankWeekRange,
   bankWeekdayAverages,
+  defaultBank,
   defaultSettings,
 } from './bankCore';
 
@@ -319,6 +325,58 @@ describe('bankCore', () => {
       expect(badges.find(b => b.id === 'eye-care')?.unlocked).toBe(true);
       expect(badges.find(b => b.id === 'sign-off-pro')?.unlocked).toBe(true);
       expect(badges.find(b => b.id === 'season-diamond')?.unlocked).toBe(false);
+    });
+  });
+
+  describe('skin sprite paths, payday countdown, comp-leave ledger, and ledger merge', () => {
+    it('resolves exact sprite & avatar URLs for all skins without wrong whale- prefix', () => {
+      expect(bankPetSpriteUrl('default', 'working')).toBe('/assets/whale-working.png');
+      expect(bankPetSpriteUrl('warm-assistant', 'working')).toBe('/assets/skins/warm-assistant/working.png');
+      expect(bankPetSpriteUrl('armored-whale', 'sprint')).toBe('/assets/skins/armored-whale/sprint.png');
+      expect(bankPetSpriteUrl('custom', 'working', 'data:image/png;base64,AAA')).toBe('data:image/png;base64,AAA');
+
+      expect(bankPetAvatarUrl('default')).toBe('/assets/whale-face.png');
+      expect(bankPetAvatarUrl('warm-assistant')).toBe('/assets/skins/warm-assistant/character.png');
+      expect(bankPetAvatarUrl('armored-whale')).toBe('/assets/skins/armored-whale/character.png');
+    });
+
+    it('computes payday countdown across month boundaries and short months', () => {
+      expect(bankPaydayCountdown('2026-12-10', 10)).toMatchObject({ isPayday: true, daysLeft: 0 });
+      expect(bankPaydayCountdown('2026-12-03', 10)).toMatchObject({ isPayday: false, daysLeft: 7 });
+      // Past payday in Dec -> rolls to Jan 10
+      expect(bankPaydayCountdown('2026-12-20', 10)).toMatchObject({ isPayday: false, daysLeft: 21 });
+      // Payday 31 in Feb 2026 clamps to Feb 28
+      expect(bankPaydayCountdown('2026-02-28', 31)).toMatchObject({ isPayday: true, daysLeft: 0 });
+    });
+
+    it('tracks comp-leave redemption without mutating overtime hours', () => {
+      const sum = bankCompLeaveSummary(16 * 3600, 8, [
+        { id: '1', date: '2026-12-02', days: 0.5, note: '半天调休' },
+      ]);
+      expect(sum.earnedDays).toBeCloseTo(2, 6);
+      expect(sum.usedDays).toBeCloseTo(0.5, 6);
+      expect(sum.remainingDays).toBeCloseTo(1.5, 6);
+    });
+
+    it('merges incoming ledger smartly preserving longer day records and missing dates', () => {
+      const cur = defaultBank();
+      cur.days = {
+        '2026-12-01': { activeSeconds: 3600, dayHours: 8, hourlyRate: 100 },
+        '2026-12-02': { activeSeconds: 7200, dayHours: 8, hourlyRate: 100 },
+      };
+      const inc = {
+        days: {
+          '2026-12-01': { activeSeconds: 5400, dayHours: 8, hourlyRate: 100 }, // longer -> updates
+          '2026-12-02': { activeSeconds: 1800, dayHours: 8, hourlyRate: 100 }, // shorter -> kept existing
+          '2026-11-30': { activeSeconds: 3600, dayHours: 8, hourlyRate: 100 }, // new -> added
+        },
+      };
+      const res = bankMergeLedgers(cur, inc, 'merge');
+      expect(res.addedDays).toBe(1);
+      expect(res.updatedDays).toBe(1);
+      expect(res.merged.days['2026-12-01'].activeSeconds).toBe(5400);
+      expect(res.merged.days['2026-12-02'].activeSeconds).toBe(7200);
+      expect(res.merged.days['2026-11-30'].activeSeconds).toBe(3600);
     });
   });
 });

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FolderOpen, ImagePlus, Lock, Plus, Trash2 } from 'lucide-react';
+import { FolderOpen, ImagePlus, Lock, Plus, Trash2, Upload } from 'lucide-react';
 import {
   BankSettings,
   CalculationMode,
@@ -14,6 +14,7 @@ import {
   TitleStyle,
   bankMiniMode,
   bankParseCustomGoals,
+  bankPetScale,
   bankProgressGlow,
   bankThemeAlpha,
   bankTitleStyle,
@@ -36,6 +37,7 @@ interface SettingsTabProps {
   onToggleAutoLaunch: (enabled: boolean) => void;
   onImportCustomPetImage: () => void;
   onClearCustomPetImage: () => void;
+  onImportLedger: (mode: 'merge' | 'replace') => void;
   onOpenDataDir: () => void;
 }
 
@@ -70,6 +72,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onToggleAutoLaunch,
   onImportCustomPetImage,
   onClearCustomPetImage,
+  onImportLedger,
   onOpenDataDir,
 }) => {
   const currentMonthKey = todayKey.slice(0, 7);
@@ -87,6 +90,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const paidDaysMap = settings.paidDaysByMonth ?? {};
   const dayOverrides = settings.dayOverrides ?? {};
   const miniMode = bankMiniMode(settings);
+  const petScale = bankPetScale(settings);
   const titleStyle = bankTitleStyle(settings);
   const progressGlow = bankProgressGlow(settings);
 
@@ -623,6 +627,33 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <option value="hidden">隐藏</option>
             </select>
           </label>
+          <label className="space-y-1">
+            <span className={themeClasses.sub}>桌宠尺寸缩放</span>
+            <select
+              value={String(petScale)}
+              onChange={e => onUpdateSettings({ petScale: Number(e.target.value) as 0.8 | 1 | 1.25 })}
+              className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
+            >
+              <option value="0.8">小巧（80% · 笔记本推荐）</option>
+              <option value="1">标准（100%）</option>
+              <option value="1.25">大号（125% · 4K 屏推荐）</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className={themeClasses.sub}>每月发薪日（可选）</span>
+            <select
+              value={settings.paydayDay ?? 0}
+              onChange={e => onUpdateSettings({ paydayDay: Number(e.target.value) })}
+              className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
+            >
+              <option value={0}>不显示发薪倒计时</option>
+              {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                <option key={day} value={day}>
+                  每月 {day} 日
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         {/* Custom Pet Image Import / Clear */}
@@ -683,19 +714,49 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             />
             <span>桌宠置顶</span>
           </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={!!settings.petEdgeHide}
+              onChange={e => onUpdateSettings({ petEdgeHide: e.target.checked })}
+            />
+            <span>拖到屏幕左右边缘自动半藏（鼠标靠近滑出）</span>
+          </label>
         </div>
 
-        <div className={`pt-2 border-t flex items-center justify-between gap-2 ${themeClasses.border}`}>
-          <span className={`truncate text-[11px] ${themeClasses.sub}`} title={ledgerPath}>
-            账本：{ledgerPath || '%LOCALAPPDATA%\\上班鼓励器\\workbank.json'}
-          </span>
-          <button
-            type="button"
-            onClick={onOpenDataDir}
-            className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1 shrink-0 cursor-pointer ${themeClasses.btn}`}
-          >
-            <FolderOpen size={13} /> 打开目录
-          </button>
+        {/* Ledger Import & Smart Merge */}
+        <div className={`pt-2 border-t space-y-2 ${themeClasses.border}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className={themeClasses.sub}>账本导入（支持旧版 HTA UTF-16 与 JSON 备份）</span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => onImportLedger('merge')}
+                className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] flex items-center gap-1 cursor-pointer"
+              >
+                <Upload size={12} /> 智能合并导入
+              </button>
+              <button
+                type="button"
+                onClick={() => onImportLedger('replace')}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] cursor-pointer ${themeClasses.btn}`}
+              >
+                覆盖恢复
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className={`truncate text-[11px] ${themeClasses.sub}`} title={ledgerPath}>
+              账本：{ledgerPath || '%LOCALAPPDATA%\\上班鼓励器\\workbank.json'}
+            </span>
+            <button
+              type="button"
+              onClick={onOpenDataDir}
+              className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1 shrink-0 cursor-pointer ${themeClasses.btn}`}
+            >
+              <FolderOpen size={13} /> 打开目录
+            </button>
+          </div>
         </div>
       </section>
     </div>

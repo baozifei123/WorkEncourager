@@ -18,11 +18,13 @@ import {
   Sparkles,
   Stamp,
   Target,
+  Timer,
   Trash2,
   Trophy,
 } from 'lucide-react';
 import {
   BankSettings,
+  CompLeaveEntry,
   DayRecord,
   MaskMode,
   PET_SKINS,
@@ -34,6 +36,7 @@ import {
   bankAllSeasons,
   bankAutoMaskTarget,
   bankCareerProfile,
+  bankCompLeaveSummary,
   bankDate,
   bankDayAmount,
   bankDayExp,
@@ -47,11 +50,16 @@ import {
   bankIsRestDay,
   bankLockMode,
   bankMaskTimeout,
+  bankMergeLedgers,
   bankMiniMode,
   bankMonth,
   bankNextMaskMode,
   bankNextMiniMode,
+  bankNextPetScale,
   bankOvertime,
+  bankPaydayCountdown,
+  bankPetAvatarUrl,
+  bankPetScale,
   bankProgressGlow,
   bankProgressPercent,
   bankRestReminder,
@@ -65,6 +73,7 @@ import {
   defaultBank,
   defaultSettings,
 } from '../lib/bankCore';
+import type { PetReminder } from './PetWindow';
 import { GrowthTab } from '../components/GrowthTab';
 import { HistoryTab } from '../components/HistoryTab';
 import { ReceiptModal } from '../components/ReceiptModal';
@@ -131,9 +140,19 @@ export const MainPanel: React.FC = () => {
   const [noteMinutes, setNoteMinutes] = useState<string>('30');
   const [noteText, setNoteText] = useState<string>('');
 
-  // Rest reminder state
+  // Rest reminder state + Pet interactive reminder + Focus sprint timer
   const [restSeconds, setRestSeconds] = useState<number>(0);
   const [restAlert, setRestAlert] = useState<boolean>(false);
+  const [petReminder, setPetReminder] = useState<PetReminder | null>(null);
+  const [sprintEndsAt, setSprintEndsAt] = useState<number | null>(null);
+  const [sprintsToday, setSprintsToday] = useState<number>(0);
+  const petReminderRef = useRef<PetReminder | null>(petReminder);
+  petReminderRef.current = petReminder;
+  const sprintEndsAtRef = useRef<number | null>(sprintEndsAt);
+  sprintEndsAtRef.current = sprintEndsAt;
+  const restSnoozeUntilRef = useRef<number>(0);
+  const endReminderDayRef = useRef<string>('');
+  const ot2hReminderDayRef = useRef<string>('');
 
   // Refs to prevent stale closures inside timers/listeners
   const bankRef = useRef<WorkBank>(bank);
@@ -217,9 +236,19 @@ export const MainPanel: React.FC = () => {
         seenLevelRef.current = careerNow.level;
       }
 
+      const sprintEnd = sprintEndsAtRef.current;
+      const sprintRemSec = sprintEnd ? Math.max(0, Math.ceil((sprintEnd - now) / 1000)) : 0;
+      const sprintActive = sprintEnd !== null && sprintRemSec > 0;
+      const sprintRemainingText = sprintActive
+        ? `${String(Math.floor(sprintRemSec / 60)).padStart(2, '0')}:${String(sprintRemSec % 60).padStart(2, '0')}`
+        : '';
+      const paydayInfo = bankPaydayCountdown(todayKeyNow, currentBank.settings.paydayDay);
+
       let pose = 'character';
       if (lockedRef.current && lockMode !== 'off') pose = 'tired';
       else if (!trackingRef.current) pose = signedOffRef.current ? 'celebrate' : 'tired';
+      else if (sprintActive) pose = 'fight';
+      else if (paydayInfo.isPayday && pct < 100) pose = 'celebrate';
       else if (overtimeMode) pose = 'sprint';
       else if (pct >= 100) pose = 'celebrate';
       else if (activeNow) pose = 'working';
@@ -230,8 +259,12 @@ export const MainPanel: React.FC = () => {
         bubble = celebrateBubbleRef.current.text;
       } else if (lockedRef.current && lockMode !== 'off') {
         bubble = '已锁屏，计时暂停中';
+      } else if (sprintActive) {
+        bubble = `专注冲刺中 · 剩余 ${sprintRemainingText}`;
       } else if (overtimeMode) {
         bubble = `加班成长中 · 今日 +${todayExp.toFixed(2)} EXP`;
+      } else if (paydayInfo.isPayday) {
+        bubble = '今天发薪日，辛苦付出都有回报！';
       } else if (pct >= 100) {
         bubble = '今日计划工时已满，太棒了！';
       }
@@ -258,9 +291,13 @@ export const MainPanel: React.FC = () => {
           customImage: customImageRef.current,
           miniMode,
           miniInfo: miniMode !== 'hidden',
+          petScale: bankPetScale(currentBank.settings),
+          petEdgeHide: Boolean(currentBank.settings.petEdgeHide),
           bubble,
           theme: currentBank.settings.theme ?? 'deep',
           countdownText: formatEndCountdown(currentBank.settings.endTime, trackingRef.current),
+          paydayText: paydayInfo.enabled ? paydayInfo.label : '',
+          isPayday: paydayInfo.isPayday,
           nextGoalText,
           todayExpText: `+${todayExp.toFixed(2)} EXP`,
           expWholeCount: Math.floor(todayOtExp),
@@ -273,6 +310,9 @@ export const MainPanel: React.FC = () => {
           diligence: diligenceNow,
           seasonTierName: seasonNow.tier.name,
           progressGlow: bankProgressGlow(currentBank.settings),
+          sprintActive,
+          sprintRemainingText,
+          petReminder: petReminderRef.current,
           milestoneSeq: milestoneSeqRef.current,
           levelUpEvent: levelUpEventRef.current,
         },
@@ -329,6 +369,9 @@ export const MainPanel: React.FC = () => {
       if (typeof patch.alwaysOnTop === 'boolean') {
         void invoke('set_main_always_on_top', { onTop: patch.alwaysOnTop }).catch(() => {});
       }
+      if (patch.petScale) {
+        void invoke('set_pet_scale', { scale: patch.petScale }).catch(() => {});
+      }
       if (patch.maskMode) {
         setMaskMode(patch.maskMode);
       }
@@ -384,9 +427,16 @@ export const MainPanel: React.FC = () => {
             version: parsed.version ?? 1,
             settings: mergedSettings,
             days: parsed.days ?? {},
+            compLeaveEntries: Array.isArray(parsed.compLeaveEntries)
+              ? parsed.compLeaveEntries
+              : [],
           };
           setBank(merged);
           setMaskMode(bankDefaultMaskMode(merged.settings));
+          const savedScale = bankPetScale(merged.settings);
+          if (savedScale !== 1) {
+            void invoke('set_pet_scale', { scale: savedScale }).catch(() => {});
+          }
           if (typeof merged.settings.petOnTop === 'boolean') {
             void invoke('set_pet_always_on_top', { onTop: merged.settings.petOnTop }).catch(
               () => {},
@@ -456,6 +506,47 @@ export const MainPanel: React.FC = () => {
       } else if (action === 'cycle-mini') {
         const nextMini = bankNextMiniMode(bankMiniMode(bankRef.current.settings));
         updateSettings({ miniMode: nextMini, miniInfo: nextMini !== 'hidden' });
+      } else if (action === 'cycle-scale') {
+        const nextScale = bankNextPetScale(bankPetScale(bankRef.current.settings));
+        updateSettings({ petScale: nextScale });
+        showToast(`桌宠尺寸已切至 ${Math.round(nextScale * 100)}%`);
+      } else if (action === 'toggle-edge-hide') {
+        const nextVal = !bankRef.current.settings.petEdgeHide;
+        updateSettings({ petEdgeHide: nextVal });
+        showToast(nextVal ? '已开启贴边半藏（拖到屏幕左右边缘生效）' : '已关闭贴边半藏');
+      } else if (action === 'rest-ack') {
+        setRestAlert(false);
+        setPetReminder(null);
+        setRestSeconds(0);
+        updateSettings({ restAckCount: (bankRef.current.settings.restAckCount ?? 0) + 1 });
+        celebrateBubbleRef.current = { text: '眼睛休息一下，干劲更足！', until: Date.now() + 3500 };
+      } else if (action === 'rest-snooze') {
+        setRestAlert(false);
+        setPetReminder(null);
+        restSnoozeUntilRef.current = Date.now() + 10 * 60 * 1000;
+        celebrateBubbleRef.current = { text: '好的，10 分钟后再提醒你喝水~', until: Date.now() + 3200 };
+      } else if (action === 'end-signoff') {
+        setPetReminder(null);
+        setTracking(false);
+        setSignedOff(true);
+        setReceiptOpen(true);
+        updateSettings({ signOffCount: (bankRef.current.settings.signOffCount ?? 0) + 1 });
+        void invoke('show_main_window').catch(() => {});
+      } else if (action === 'dismiss-reminder') {
+        setPetReminder(null);
+      } else if (action === 'start-sprint-25' || action === 'start-sprint-45') {
+        const mins = action === 'start-sprint-45' ? 45 : 25;
+        setSprintEndsAt(Date.now() + mins * 60 * 1000);
+        setTracking(true);
+        setSignedOff(false);
+        celebrateBubbleRef.current = {
+          text: `${mins} 分钟专注冲刺开始，加油！`,
+          until: Date.now() + 3500,
+        };
+        showToast(`已开启 ${mins} 分钟专注冲刺`);
+      } else if (action === 'stop-sprint') {
+        setSprintEndsAt(null);
+        showToast('已结束当前专注冲刺');
       } else if (action === 'pet-moved' || action.startsWith('pet-moved:')) {
         let x: number | null = null;
         let y: number | null = null;
@@ -583,16 +674,73 @@ export const MainPanel: React.FC = () => {
         setBank(currentBank);
 
         const remindMin = bankRestReminder(currentBank.settings);
-        if (remindMin > 0) {
+        if (remindMin > 0 && now >= restSnoozeUntilRef.current) {
           setRestSeconds(prev => {
             const next = prev + dtSec;
             if (next >= remindMin * 60) {
               setRestAlert(true);
+              setPetReminder({
+                kind: 'rest',
+                title: '护眼休息提醒',
+                body: `已连续专注 ${remindMin} 分钟，起来喝口水、远眺 2 分钟吧！`,
+              });
               return 0;
             }
             return next;
           });
         }
+
+        // End-of-day gentle pet reminder (once per day when crossing endTime)
+        const endMatch = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(currentBank.settings.endTime || '');
+        if (endMatch && endReminderDayRef.current !== todayKey && !signedOffRef.current) {
+          const nowDate = new Date(now);
+          const endDate = new Date(
+            nowDate.getFullYear(),
+            nowDate.getMonth(),
+            nowDate.getDate(),
+            Number(endMatch[1]),
+            Number(endMatch[2]),
+            0,
+          );
+          const diffMs = now - endDate.getTime();
+          if (diffMs >= 0 && diffMs < 15 * 60 * 1000) {
+            endReminderDayRef.current = todayKey;
+            setPetReminder(prev =>
+              prev ?? {
+                kind: 'endTime',
+                title: `到下班点啦（${currentBank.settings.endTime}）`,
+                body: '今日辛苦了，要现在签章收工吗？',
+              },
+            );
+          }
+        }
+
+        // 2-hour overtime gentle care reminder (once per day)
+        const otNow = bankOvertime(nextDay);
+        if (otNow >= 7200 && ot2hReminderDayRef.current !== todayKey) {
+          ot2hReminderDayRef.current = todayKey;
+          setPetReminder(prev =>
+            prev ?? {
+              kind: 'overtime2h',
+              title: '已连续加班 2 小时',
+              body: '经验涨了不少，但也记得活动肩颈、早点收工！',
+            },
+          );
+        }
+      }
+
+      // Focus Sprint completion check
+      if (sprintEndsAtRef.current !== null && now >= sprintEndsAtRef.current) {
+        sprintEndsAtRef.current = null;
+        setSprintEndsAt(null);
+        setSprintsToday(c => c + 1);
+        milestoneSeqRef.current += 1;
+        triggerBarSparkle();
+        celebrateBubbleRef.current = {
+          text: '专注冲刺完成！站起来喝口水放松 5 分钟吧！',
+          until: now + 6500,
+        };
+        showToast('恭喜完成一轮专注冲刺！');
       }
 
       // Broadcast live snapshot to transparent Pet window
@@ -614,6 +762,11 @@ export const MainPanel: React.FC = () => {
     bank.settings.theme,
     bank.settings.motion,
     bank.settings.endTime,
+    bank.settings.petScale,
+    bank.settings.petEdgeHide,
+    bank.settings.paydayDay,
+    petReminder,
+    sprintEndsAt,
     customPetImage,
     pushPetSnapshot,
     bank,
@@ -667,7 +820,14 @@ export const MainPanel: React.FC = () => {
     () => bankGoalProgress(todayEarned, bank.settings.customGoals),
     [todayEarned, bank.settings.customGoals],
   );
-  const compLeaveDays = (totalOvertime / 3600 / Math.max(1, bank.settings.dayHours)).toFixed(2);
+  const compLeaveSummary = useMemo(
+    () => bankCompLeaveSummary(totalOvertime, bank.settings.dayHours, bank.compLeaveEntries),
+    [totalOvertime, bank.settings.dayHours, bank.compLeaveEntries],
+  );
+  const paydayInfo = useMemo(
+    () => bankPaydayCountdown(todayKey, bank.settings.paydayDay),
+    [todayKey, bank.settings.paydayDay],
+  );
 
   // Celebrate newly unlocked milestone goals
   useEffect(() => {
@@ -839,11 +999,68 @@ export const MainPanel: React.FC = () => {
     }
   };
 
+  const handleImportLedger = async (mode: 'merge' | 'replace') => {
+    try {
+      const raw = await invoke<string | null>('pick_import_ledger_file');
+      if (!raw) return;
+      const incoming = JSON.parse(raw) as Partial<WorkBank>;
+      const { merged, addedDays, updatedDays } = bankMergeLedgers(bankRef.current, incoming, mode);
+      setBank(merged);
+      setMaskMode(bankDefaultMaskMode(merged.settings));
+      dirtyRef.current = true;
+      await persistNow(merged);
+      showToast(
+        mode === 'replace'
+          ? `已覆盖恢复账本（共 ${addedDays} 天记录，原账本已留 .bak 备份）`
+          : `智能合并完成：新增 ${addedDays} 天，更新 ${updatedDays} 天`,
+      );
+    } catch (err) {
+      showToast(`导入账本失败：${String(err)}`);
+    }
+  };
+
+  const handleAddCompLeave = (days: number, note: string) => {
+    const entry: CompLeaveEntry = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      date: todayKey,
+      days,
+      note,
+    };
+    setBank(prev => {
+      const next: WorkBank = {
+        ...prev,
+        compLeaveEntries: [...(prev.compLeaveEntries ?? []), entry],
+      };
+      dirtyRef.current = true;
+      void persistNow(next);
+      return next;
+    });
+    showToast(`已核销调休 ${days} 天`);
+  };
+
+  const handleRemoveCompLeave = (id: string) => {
+    setBank(prev => {
+      const next: WorkBank = {
+        ...prev,
+        compLeaveEntries: (prev.compLeaveEntries ?? []).filter(e => e.id !== id),
+      };
+      dirtyRef.current = true;
+      void persistNow(next);
+      return next;
+    });
+    showToast('已撤销该条调休核销');
+  };
+
+  const startFocusSprint = (mins: number) => {
+    setSprintEndsAt(Date.now() + mins * 60 * 1000);
+    setTracking(true);
+    setSignedOff(false);
+    celebrateBubbleRef.current = { text: `${mins} 分钟专注冲刺开始，加油！`, until: Date.now() + 3500 };
+    showToast(`已开启 ${mins} 分钟专注冲刺`);
+  };
+
   const activeSkin = bank.settings.petSkin ?? 'default';
-  const headerAvatarSrc =
-    activeSkin === 'custom' && customPetImage
-      ? customPetImage
-      : `${PET_SKINS[activeSkin]?.basePath || '/assets'}/whale-face.png`;
+  const headerAvatarSrc = bankPetAvatarUrl(activeSkin, customPetImage);
 
   const statusText =
     isLocked && bankLockMode(bank.settings) !== 'off'
@@ -966,9 +1183,22 @@ export const MainPanel: React.FC = () => {
               </button>
             ))}
           </div>
-          <span className={`tabular-nums ${themeClasses.sub}`}>
-            {formatEndCountdown(bank.settings.endTime, tracking)}
-          </span>
+          <div className="flex items-center gap-2 min-w-0">
+            {paydayInfo.enabled && (
+              <span
+                className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium shrink-0 ${
+                  paydayInfo.isPayday
+                    ? 'bg-amber-500/25 text-amber-300'
+                    : `${themeClasses.subtleBg} ${themeClasses.accent}`
+                }`}
+              >
+                {paydayInfo.label}
+              </span>
+            )}
+            <span className={`tabular-nums truncate ${themeClasses.sub}`}>
+              {formatEndCountdown(bank.settings.endTime, tracking)}
+            </span>
+          </div>
         </div>
       </header>
 
@@ -990,6 +1220,7 @@ export const MainPanel: React.FC = () => {
             type="button"
             onClick={() => {
               setRestAlert(false);
+              setPetReminder(null);
               updateSettings({ restAckCount: (bankRef.current.settings.restAckCount ?? 0) + 1 });
             }}
             className="px-2 py-1 rounded bg-emerald-600/70 hover:bg-emerald-600 text-white cursor-pointer shrink-0"
@@ -1167,16 +1398,45 @@ export const MainPanel: React.FC = () => {
               </div>
 
               <div className="mt-3.5 flex items-center justify-between gap-2">
-                <span className={`text-[11px] ${themeClasses.sub}`}>
-                  {bank.settings.calculationMode === 'days' ? '按计薪日模式' : '按月工时模式'}
-                  {bankMaskTimeout(bank.settings) > 0 && maskMode === 'none'
-                    ? ` · ${bankMaskTimeout(bank.settings)}s后自动重遮`
-                    : ''}
-                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {sprintEndsAt && sprintEndsAt > nowMs ? (
+                    <button
+                      type="button"
+                      onClick={() => setSprintEndsAt(null)}
+                      className="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-400/40 text-rose-300 text-[11px] flex items-center gap-1 cursor-pointer tabular-nums"
+                      title="点击结束当前专注冲刺"
+                    >
+                      <Timer size={12} />
+                      <span>
+                        冲刺{' '}
+                        {String(Math.floor(Math.max(0, Math.ceil((sprintEndsAt - nowMs) / 1000)) / 60)).padStart(2, '0')}
+                        :
+                        {String(Math.max(0, Math.ceil((sprintEndsAt - nowMs) / 1000)) % 60).padStart(2, '0')}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => startFocusSprint(25)}
+                      className={`px-2 py-1 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer ${themeClasses.btn}`}
+                      title="开启 25 分钟专注冲刺（右键小鲸可选 45 分钟）"
+                    >
+                      <Timer size={12} />
+                      <span>冲刺 25m{sprintsToday > 0 ? ` (${sprintsToday})` : ''}</span>
+                    </button>
+                  )}
+                  <span className={`text-[11px] truncate ${themeClasses.sub}`}>
+                    {bankMaskTimeout(bank.settings) > 0 && maskMode === 'none'
+                      ? `${bankMaskTimeout(bank.settings)}s后重遮`
+                      : bank.settings.calculationMode === 'days'
+                        ? '计薪日'
+                        : '月工时'}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={handleSignOff}
-                  className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
                   <Stamp size={13} /> 今日收工 · 签章
                 </button>
@@ -1324,7 +1584,10 @@ export const MainPanel: React.FC = () => {
             pastSeasons={pastSeasons}
             achievements={achievements}
             totalOvertimeSeconds={totalOvertime}
-            compLeaveDays={compLeaveDays}
+            compLeaveSummary={compLeaveSummary}
+            compLeaveEntries={bank.compLeaveEntries ?? []}
+            onAddCompLeave={handleAddCompLeave}
+            onRemoveCompLeave={handleRemoveCompLeave}
             diligence={diligence}
             restReminderMinutes={bankRestReminder(bank.settings)}
             restSeconds={restSeconds}
@@ -1365,6 +1628,7 @@ export const MainPanel: React.FC = () => {
             onToggleAutoLaunch={enabled => void handleToggleAutoLaunch(enabled)}
             onImportCustomPetImage={() => void handleImportCustomPetImage()}
             onClearCustomPetImage={() => void handleClearCustomPetImage()}
+            onImportLedger={mode => void handleImportLedger(mode)}
             onOpenDataDir={() => void invoke('open_data_dir').catch(() => {})}
           />
         )}
@@ -1409,8 +1673,11 @@ export const MainPanel: React.FC = () => {
         monthAmount={monthTotals.amount}
         maskMode={maskMode}
         theme={theme}
+        careerLabel={`Lv.${career.level} ${career.title}`}
+        seasonLabel={`${currentSeason.month} ${currentSeason.tier.name}`}
         storageWarning={Boolean(fatalError)}
         onClose={() => setReceiptOpen(false)}
+        onNotify={showToast}
       />
     </div>
   );

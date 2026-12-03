@@ -11,7 +11,14 @@ import {
   PetSkinId,
   ProgressGlowId,
   ThemeMode,
+  bankPetSpriteUrl,
 } from '../lib/bankCore';
+
+export interface PetReminder {
+  kind: 'rest' | 'endTime' | 'overtime2h';
+  title: string;
+  body: string;
+}
 
 export interface PetSnapshot {
   moneyText: string;
@@ -29,9 +36,13 @@ export interface PetSnapshot {
   customImage?: string | null;
   miniMode?: MiniMode;
   miniInfo: boolean;
+  petScale?: 0.8 | 1 | 1.25;
+  petEdgeHide?: boolean;
   bubble: string;
   theme?: ThemeMode;
   countdownText?: string;
+  paydayText?: string;
+  isPayday?: boolean;
   nextGoalText?: string;
   todayExpText?: string;
   expWholeCount?: number;
@@ -44,6 +55,9 @@ export interface PetSnapshot {
   diligence?: number;
   seasonTierName?: string;
   progressGlow?: ProgressGlowId;
+  sprintActive?: boolean;
+  sprintRemainingText?: string;
+  petReminder?: PetReminder | null;
   milestoneSeq?: number;
   levelUpEvent?: { level: number; title: string; seq: number } | null;
 }
@@ -64,9 +78,13 @@ const DEFAULT_SNAP: PetSnapshot = {
   customImage: null,
   miniMode: 'always',
   miniInfo: true,
+  petScale: 1,
+  petEdgeHide: false,
   bubble: '',
   theme: 'deep',
   countdownText: '',
+  paydayText: '',
+  isPayday: false,
   nextGoalText: '',
   todayExpText: '+0.00 EXP',
   expWholeCount: 0,
@@ -75,8 +93,13 @@ const DEFAULT_SNAP: PetSnapshot = {
   nextLevel: 2,
   nextLevelTitle: '积跬步',
   levelProgress: 0,
-  remainingExpText: '100.0 EXP',
+  remainingExpText: '300.0 EXP',
   diligence: 50,
+  seasonTierName: '见习',
+  progressGlow: 'ocean',
+  sprintActive: false,
+  sprintRemainingText: '',
+  petReminder: null,
   milestoneSeq: 0,
   levelUpEvent: null,
 };
@@ -85,6 +108,12 @@ const MINI_MODE_LABELS: Record<MiniMode, string> = {
   always: '常显',
   hover: '悬停',
   hidden: '隐藏',
+};
+
+const SCALE_LABELS: Record<number, string> = {
+  0.8: '小 80%',
+  1: '中 100%',
+  1.25: '大 125%',
 };
 
 const MASK_MODE_TITLES: Record<MaskMode, string> = {
@@ -110,10 +139,13 @@ export const PetWindow: React.FC = () => {
   const [clickBubble, setClickBubble] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [floatingExps, setFloatingExps] = useState<FloatingExp[]>([]);
+  const [dockedSide, setDockedSide] = useState<'left' | 'right' | null>(null);
+  const [isTucked, setIsTucked] = useState(false);
 
   const quoteIndexRef = useRef(0);
   const bubbleTimerRef = useRef<number | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
+  const tuckTimerRef = useRef<number | null>(null);
   const clickTimerRef = useRef<number | null>(null);
   const bounceTimerRef = useRef<number | null>(null);
   const sparkleTimerRef = useRef<number | null>(null);
@@ -125,14 +157,32 @@ export const PetWindow: React.FC = () => {
   const prevMilestoneSeqRef = useRef<number | null>(null);
   const prevLevelUpSeqRef = useRef<number | null>(null);
   const expParticleSeqRef = useRef<number>(1);
+  const snapRef = useRef<PetSnapshot>(snap);
+  snapRef.current = snap;
+  const dockedSideRef = useRef<'left' | 'right' | null>(dockedSide);
+  dockedSideRef.current = dockedSide;
+  const isTuckedRef = useRef<boolean>(isTucked);
+  isTuckedRef.current = isTucked;
 
   const persistPetPosition = async () => {
+    // Don't overwrite saved position while tucked off-edge
+    if (isTuckedRef.current) return;
     try {
       const pos = await invoke<{ x: number; y: number } | null>('get_pet_position');
       const action = pos ? `pet-moved:${pos.x},${pos.y}` : 'pet-moved';
       await invoke('trigger_action_from_pet', { action });
     } catch {
       void invoke('trigger_action_from_pet', { action: 'pet-moved' }).catch(() => {});
+    }
+    if (snapRef.current.petEdgeHide) {
+      try {
+        const side = await invoke<string | null>('check_pet_edge_dock');
+        setDockedSide(side === 'left' || side === 'right' ? side : null);
+      } catch {
+        setDockedSide(null);
+      }
+    } else {
+      setDockedSide(null);
     }
   };
 
@@ -145,6 +195,15 @@ export const PetWindow: React.FC = () => {
     }, 2200);
   };
 
+  // Untuck immediately if user turns off edge-hide or an interactive reminder arrives
+  useEffect(() => {
+    if ((!snap.petEdgeHide || snap.petReminder) && isTucked && dockedSide) {
+      setIsTucked(false);
+      void invoke('set_pet_edge_tucked', { side: dockedSide, tucked: false }).catch(() => {});
+      if (!snap.petEdgeHide) setDockedSide(null);
+    }
+  }, [snap.petEdgeHide, snap.petReminder, isTucked, dockedSide]);
+
   useEffect(() => {
     document.body.classList.add('pet-mode');
 
@@ -152,7 +211,7 @@ export const PetWindow: React.FC = () => {
       const payload = event.payload;
       setSnap(prev => ({ ...prev, ...payload }));
 
-      // Floating +1 EXP particle on every whole EXP integer gain during active overtime
+      // Floating +1 EXP particle on every whole overtime EXP gain
       if (typeof payload.expWholeCount === 'number') {
         if (prevExpWholeRef.current !== null && payload.expWholeCount > prevExpWholeRef.current) {
           if (payload.overtime && payload.active && payload.tracking && payload.motion !== false) {
@@ -167,7 +226,6 @@ export const PetWindow: React.FC = () => {
         prevExpWholeRef.current = payload.expWholeCount;
       }
 
-      // Milestone sparkle flash
       if (typeof payload.milestoneSeq === 'number') {
         if (prevMilestoneSeqRef.current !== null && payload.milestoneSeq > prevMilestoneSeqRef.current) {
           if (payload.motion !== false) triggerSparkle();
@@ -175,7 +233,6 @@ export const PetWindow: React.FC = () => {
         prevMilestoneSeqRef.current = payload.milestoneSeq;
       }
 
-      // Level-up celebration (4s celebrate pose + golden bubble + sparkle)
       if (payload.levelUpEvent && payload.levelUpEvent.seq > 0) {
         if (prevLevelUpSeqRef.current !== null && payload.levelUpEvent.seq > prevLevelUpSeqRef.current) {
           const msg = `升级！Lv.${payload.levelUpEvent.level} ${payload.levelUpEvent.title}`;
@@ -202,7 +259,7 @@ export const PetWindow: React.FC = () => {
       const win = getCurrentWindow();
       void win
         .onMoved(() => {
-          if (Date.now() - mountedAtRef.current < 1200) return;
+          if (Date.now() - mountedAtRef.current < 1200 || isTuckedRef.current) return;
           if (moveDebounceRef.current) window.clearTimeout(moveDebounceRef.current);
           moveDebounceRef.current = window.setTimeout(() => {
             moveDebounceRef.current = null;
@@ -214,7 +271,7 @@ export const PetWindow: React.FC = () => {
         })
         .catch(() => {});
     } catch {
-      // Running outside Tauri runtime
+      // outside Tauri runtime
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -228,6 +285,7 @@ export const PetWindow: React.FC = () => {
       window.removeEventListener('keydown', onKeyDown);
       if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
       if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
+      if (tuckTimerRef.current) window.clearTimeout(tuckTimerRef.current);
       if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
       if (bounceTimerRef.current) window.clearTimeout(bounceTimerRef.current);
       if (sparkleTimerRef.current) window.clearTimeout(sparkleTimerRef.current);
@@ -237,9 +295,16 @@ export const PetWindow: React.FC = () => {
     };
   }, []);
 
-  // Hover delay (~380ms) for privacy-safe summary card
   const handleMouseEnter = () => {
     setHovered(true);
+    if (tuckTimerRef.current) {
+      window.clearTimeout(tuckTimerRef.current);
+      tuckTimerRef.current = null;
+    }
+    if (isTuckedRef.current && dockedSideRef.current) {
+      setIsTucked(false);
+      void invoke('set_pet_edge_tucked', { side: dockedSideRef.current, tucked: false }).catch(() => {});
+    }
     if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
     hoverTimerRef.current = window.setTimeout(() => {
       setHoverCardVisible(true);
@@ -254,6 +319,25 @@ export const PetWindow: React.FC = () => {
       hoverTimerRef.current = null;
     }
     setHoverCardVisible(false);
+
+    if (snapRef.current.petEdgeHide && !menuOpen && !snapRef.current.petReminder) {
+      if (tuckTimerRef.current) window.clearTimeout(tuckTimerRef.current);
+      tuckTimerRef.current = window.setTimeout(async () => {
+        tuckTimerRef.current = null;
+        try {
+          const side =
+            dockedSideRef.current ??
+            (await invoke<string | null>('check_pet_edge_dock'));
+          if (side === 'left' || side === 'right') {
+            setDockedSide(side);
+            setIsTucked(true);
+            await invoke('set_pet_edge_tucked', { side, tucked: true });
+          }
+        } catch {
+          // ignore
+        }
+      }, 650);
+    }
   };
 
   const triggerPetBounce = () => {
@@ -272,7 +356,11 @@ export const PetWindow: React.FC = () => {
   const showClickEncouragement = () => {
     triggerPetBounce();
     const pool = [...ENCOURAGEMENT_QUOTES];
-    if (snap.overtime) {
+    if (snap.isPayday) {
+      pool.unshift('今天是发薪日！辛苦付出都有回报，犒劳一下自己吧！');
+    } else if (snap.sprintActive && snap.sprintRemainingText) {
+      pool.unshift(`专注冲刺进行中（剩余 ${snap.sprintRemainingText}），稳住节奏！`);
+    } else if (snap.overtime) {
       pool.unshift(`加班成长中！今日已攒 ${snap.todayExpText || '+0 EXP'}，记得早点休息。`);
     } else if (snap.progress >= 100) {
       pool.unshift('今日计划工时已满，太棒了，准备收工吧！');
@@ -298,9 +386,13 @@ export const PetWindow: React.FC = () => {
     }
   };
 
+  const sendAction = (action: string) => {
+    void invoke('trigger_action_from_pet', { action }).catch(() => {});
+  };
+
   const handleCycleMaskFromMini = (e: React.MouseEvent) => {
     e.stopPropagation();
-    void invoke('trigger_action_from_pet', { action: 'cycle-mask' }).catch(() => {});
+    sendAction('cycle-mask');
   };
 
   const handlePetMouseDown = (e: React.MouseEvent) => {
@@ -314,6 +406,7 @@ export const PetWindow: React.FC = () => {
     if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) {
       start.dragged = true;
       setHoverCardVisible(false);
+      setIsTucked(false);
       ignoreNextClickUntilRef.current = Date.now() + 450;
       try {
         void getCurrentWindow()
@@ -367,26 +460,35 @@ export const PetWindow: React.FC = () => {
   };
 
   const motionEnabled = snap.motion !== false;
+  const petScale = snap.petScale === 0.8 || snap.petScale === 1.25 ? snap.petScale : 1;
+  const imgW = Math.round(144 * petScale);
+  const imgH = Math.round(160 * petScale);
+
   const effectiveMiniMode: MiniMode =
     snap.miniMode ?? (snap.miniInfo === false ? 'hidden' : 'always');
   const showMiniBar =
     effectiveMiniMode === 'always' || (effectiveMiniMode === 'hover' && hovered);
 
   const isCustomSkin = snap.skin === 'custom' && !!snap.customImage;
-  const skinBase =
-    snap.skin !== 'custom' && PET_SKINS[snap.skin]?.basePath
-      ? PET_SKINS[snap.skin].basePath
-      : '/assets';
   const celebratingNow = celebrateUntil > Date.now();
-  const poseName = celebratingNow ? 'celebrate' : blinking ? 'blink' : snap.pose || 'character';
-  const imgSrc = isCustomSkin ? snap.customImage! : `${skinBase}/whale-${poseName}.png`;
+  const poseName = celebratingNow
+    ? 'celebrate'
+    : snap.petReminder?.kind === 'rest'
+      ? 'wave'
+      : blinking
+        ? 'blink'
+        : snap.pose || 'character';
+
+  // Uses bankPetSpriteUrl — correctly handles warm-assistant / armored-whale without whale- prefix!
+  const imgSrc = bankPetSpriteUrl(snap.skin, poseName, snap.customImage);
 
   const displayBubble = levelUpBubble || clickBubble || snap.bubble;
-  const showHoverSummary = hoverCardVisible && !menuOpen && !levelUpBubble && !clickBubble;
+  const activeReminder = !menuOpen ? snap.petReminder : null;
+  const showHoverSummary =
+    hoverCardVisible && !menuOpen && !activeReminder && !levelUpBubble && !clickBubble;
   const skinLabel = PET_SKINS[snap.skin]?.label ?? '默认小鲸';
   const currentMaskMode: MaskMode = snap.maskMode ?? 'partial';
 
-  // Liquid rail percentage & state styling
   const isOvertime = Boolean(snap.overtime);
   const isRunningActive = snap.active && snap.tracking && !snap.locked;
   const railPct = isOvertime
@@ -412,10 +514,68 @@ export const PetWindow: React.FC = () => {
       }}
       title="拖动移动 · 单击听鼓励 · 双击展开面板 · 右键菜单"
     >
-      {/* Top Overlay Area: Hover Summary Card OR Speech Bubble */}
-      <div className="w-full px-1.5 min-h-[42px] flex flex-col items-center justify-end mb-0.5">
-        {showHoverSummary ? (
-          <div className="w-full max-w-[212px] px-2.5 py-1.5 rounded-xl bg-slate-950/92 border border-slate-600/70 text-[10px] leading-relaxed text-slate-200 shadow-xl backdrop-blur">
+      {/* Top Overlay Area: Interactive Reminder > Hover Summary > Speech Bubble */}
+      <div className="w-full px-1.5 min-h-[44px] flex flex-col items-center justify-end mb-0.5">
+        {activeReminder ? (
+          <div className="w-full max-w-[214px] px-2.5 py-2 rounded-xl bg-slate-950/95 border border-emerald-400/60 text-[10px] leading-snug text-slate-100 shadow-xl backdrop-blur space-y-1.5">
+            <div className="font-semibold text-emerald-300">{activeReminder.title}</div>
+            <div className="text-slate-300">{activeReminder.body}</div>
+            <div className="flex gap-1.5 pt-0.5">
+              {activeReminder.kind === 'rest' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => sendAction('rest-ack')}
+                    className="flex-1 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-medium cursor-pointer"
+                  >
+                    喝口水休息
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => sendAction('rest-snooze')}
+                    className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                  >
+                    延后10分
+                  </button>
+                </>
+              )}
+              {activeReminder.kind === 'endTime' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => sendAction('end-signoff')}
+                    className="flex-1 py-1 rounded-md bg-amber-600 hover:bg-amber-500 text-white font-medium cursor-pointer"
+                  >
+                    收工签章
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => sendAction('dismiss-reminder')}
+                    className="px-2 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                  >
+                    再忙一会
+                  </button>
+                </>
+              )}
+              {activeReminder.kind === 'overtime2h' && (
+                <button
+                  type="button"
+                  onClick={() => sendAction('dismiss-reminder')}
+                  className="w-full py-1 rounded-md bg-amber-600/85 hover:bg-amber-500 text-white font-medium cursor-pointer"
+                >
+                  收到，注意休息
+                </button>
+              )}
+            </div>
+          </div>
+        ) : showHoverSummary ? (
+          <div className="w-full max-w-[214px] px-2.5 py-1.5 rounded-xl bg-slate-950/92 border border-slate-600/70 text-[10px] leading-relaxed text-slate-200 shadow-xl backdrop-blur">
+            {snap.sprintActive && snap.sprintRemainingText && (
+              <div className="text-rose-300 font-semibold flex justify-between">
+                <span>专注冲刺中</span>
+                <span className="font-mono tabular-nums">{snap.sprintRemainingText}</span>
+              </div>
+            )}
             {isOvertime ? (
               <>
                 <div className="flex items-center justify-between gap-1 text-amber-300 font-semibold">
@@ -436,6 +596,9 @@ export const PetWindow: React.FC = () => {
                   <div className="text-slate-300 truncate">{snap.nextGoalText}</div>
                 )}
               </>
+            )}
+            {snap.paydayText && (
+              <div className="text-amber-300/95 truncate">{snap.paydayText}</div>
             )}
           </div>
         ) : (
@@ -464,7 +627,6 @@ export const PetWindow: React.FC = () => {
         onMouseUp={handlePetMouseUp}
         onDoubleClick={handleDoubleClick}
       >
-        {/* Floating +1 EXP golden micro-text */}
         {floatingExps.map(item => (
           <span
             key={item.id}
@@ -478,7 +640,8 @@ export const PetWindow: React.FC = () => {
           src={imgSrc}
           alt="工时小鲸"
           draggable={false}
-          className={`w-[144px] h-[160px] object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.45)] ${
+          style={{ width: `${imgW}px`, height: `${imgH}px` }}
+          className={`object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.45)] ${
             isCustomSkin ? 'rounded-2xl' : ''
           }`}
           onError={e => {
@@ -491,17 +654,19 @@ export const PetWindow: React.FC = () => {
       <div className="h-[34px] w-full px-1.5 flex items-center justify-center">
         {showMiniBar && (
           <div
-            className={`relative overflow-hidden rounded-full bg-slate-900/92 border text-[11px] text-slate-100 shadow-lg flex items-stretch max-w-[214px] transition-all ${
-              isOvertime ? 'border-amber-400/60' : 'border-slate-600/70'
+            className={`relative overflow-hidden rounded-full bg-slate-900/92 border text-[11px] text-slate-100 shadow-lg flex items-stretch max-w-[216px] transition-all ${
+              snap.sprintActive
+                ? 'border-rose-400/70'
+                : isOvertime
+                  ? 'border-amber-400/60'
+                  : 'border-slate-600/70'
             } ${sparkling && motionEnabled ? 'progress-sparkle' : ''}`}
           >
-            {/* Subtle full-height liquid tint fill */}
             <div
               className={`pointer-events-none absolute inset-y-0 left-0 opacity-20 transition-all duration-500 ${railGradient}`}
               style={{ width: `${railPct}%` }}
             />
 
-            {/* Crisp animated bottom progress rail */}
             <div className="pointer-events-none absolute bottom-0 inset-x-0 h-[3px] bg-slate-800/80 overflow-hidden">
               <div
                 className={`relative h-full transition-all duration-500 ${railGradient} ${
@@ -515,7 +680,7 @@ export const PetWindow: React.FC = () => {
               </div>
             </div>
 
-            {/* LEFT ZONE: Click Money to Cycle Mask (Full -> Partial -> None) */}
+            {/* LEFT ZONE: Click Money to Cycle Mask */}
             <button
               type="button"
               onClick={handleCycleMaskFromMini}
@@ -526,11 +691,13 @@ export const PetWindow: React.FC = () => {
                 className={`w-2 h-2 rounded-full shrink-0 ${
                   snap.locked
                     ? 'bg-rose-400'
-                    : isOvertime
-                      ? 'bg-amber-400'
-                      : snap.active && snap.tracking
-                        ? 'bg-emerald-400'
-                        : 'bg-slate-400'
+                    : snap.sprintActive
+                      ? 'bg-rose-400'
+                      : isOvertime
+                        ? 'bg-amber-400'
+                        : snap.active && snap.tracking
+                          ? 'bg-emerald-400'
+                          : 'bg-slate-400'
                 }`}
               />
               <span className="font-semibold tabular-nums whitespace-nowrap">{snap.moneyText}</span>
@@ -538,18 +705,24 @@ export const PetWindow: React.FC = () => {
 
             <div className="relative z-10 w-[1px] my-1.5 bg-slate-600/50" />
 
-            {/* RIGHT ZONE: Progress % OR Live +EXP (Overtime) -> Click to Open/Snap Main Panel */}
+            {/* RIGHT ZONE: Sprint Countdown OR Overtime +EXP OR Normal % */}
             <button
               type="button"
               onClick={() => void handleToggleMain()}
               title={
-                isOvertime
-                  ? `Lv.${snap.level ?? 1} ${snap.levelTitle ?? ''}（升级进度 ${railPct}%）· 点击打开主面板`
-                  : `今日计划进度 ${snap.progress}% · 点击打开主面板`
+                snap.sprintActive
+                  ? `专注冲刺中（剩余 ${snap.sprintRemainingText}）· 点击打开主面板`
+                  : isOvertime
+                    ? `Lv.${snap.level ?? 1} ${snap.levelTitle ?? ''}（升级进度 ${railPct}%）· 点击打开主面板`
+                    : `今日计划进度 ${snap.progress}% · 点击打开主面板`
               }
               className="relative z-10 pl-2 pr-2.5 py-1.5 flex items-center gap-1 hover:bg-white/10 active:bg-white/15 cursor-pointer transition-colors"
             >
-              {isOvertime ? (
+              {snap.sprintActive && snap.sprintRemainingText ? (
+                <span className="text-[10px] font-bold text-rose-300 font-mono tabular-nums whitespace-nowrap">
+                  {snap.sprintRemainingText}
+                </span>
+              ) : isOvertime ? (
                 <span className="text-[10px] font-bold text-amber-300 tabular-nums whitespace-nowrap">
                   {snap.todayExpText || '+0.00 EXP'}
                 </span>
@@ -576,7 +749,7 @@ export const PetWindow: React.FC = () => {
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="w-[186px] rounded-xl bg-slate-900/95 border border-slate-600/70 shadow-2xl p-1.5 text-[11px] text-slate-100 backdrop-blur"
+            className="w-[192px] rounded-xl bg-slate-900/96 border border-slate-600/70 shadow-2xl p-1.5 text-[11px] text-slate-100 backdrop-blur max-h-[248px] overflow-y-auto"
           >
             <button
               type="button"
@@ -588,11 +761,7 @@ export const PetWindow: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() =>
-                runMenuAction(() => {
-                  void invoke('trigger_action_from_pet', { action: 'cycle-mask' });
-                })
-              }
+              onClick={() => runMenuAction(() => sendAction('cycle-mask'))}
               className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
             >
               <span>切换隐私遮罩</span>
@@ -600,11 +769,7 @@ export const PetWindow: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() =>
-                runMenuAction(() => {
-                  void invoke('trigger_action_from_pet', { action: 'toggle-tracking' });
-                })
-              }
+              onClick={() => runMenuAction(() => sendAction('toggle-tracking'))}
               className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
             >
               <span>{snap.tracking ? '暂停计时' : '开始计时'}</span>
@@ -615,13 +780,37 @@ export const PetWindow: React.FC = () => {
               </span>
             </button>
             <div className="my-1 border-t border-slate-700/70" />
+            {snap.sprintActive ? (
+              <button
+                type="button"
+                onClick={() => runMenuAction(() => sendAction('stop-sprint'))}
+                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-rose-500/25 flex items-center justify-between text-rose-300 cursor-pointer"
+              >
+                <span>结束专注冲刺</span>
+                <span className="text-[10px] font-mono">{snap.sprintRemainingText}</span>
+              </button>
+            ) : (
+              <div className="flex gap-1 px-1 py-0.5">
+                <button
+                  type="button"
+                  onClick={() => runMenuAction(() => sendAction('start-sprint-25'))}
+                  className="flex-1 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 text-[10px] cursor-pointer"
+                >
+                  冲刺 25m
+                </button>
+                <button
+                  type="button"
+                  onClick={() => runMenuAction(() => sendAction('start-sprint-45'))}
+                  className="flex-1 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 text-[10px] cursor-pointer"
+                >
+                  冲刺 45m
+                </button>
+              </div>
+            )}
+            <div className="my-1 border-t border-slate-700/70" />
             <button
               type="button"
-              onClick={() =>
-                runMenuAction(() => {
-                  void invoke('trigger_action_from_pet', { action: 'cycle-skin' });
-                })
-              }
+              onClick={() => runMenuAction(() => sendAction('cycle-skin'))}
               className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
             >
               <span>切换皮肤</span>
@@ -629,15 +818,29 @@ export const PetWindow: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() =>
-                runMenuAction(() => {
-                  void invoke('trigger_action_from_pet', { action: 'cycle-mini' });
-                })
-              }
+              onClick={() => runMenuAction(() => sendAction('cycle-scale'))}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
+            >
+              <span>桌宠尺寸</span>
+              <span className="text-[10px] text-sky-300">{SCALE_LABELS[petScale] || '中 100%'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runMenuAction(() => sendAction('cycle-mini'))}
               className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
             >
               <span>迷你条模式</span>
               <span className="text-[10px] text-sky-300">{MINI_MODE_LABELS[effectiveMiniMode]}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => runMenuAction(() => sendAction('toggle-edge-hide'))}
+              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
+            >
+              <span>贴边半藏</span>
+              <span className={`text-[10px] ${snap.petEdgeHide ? 'text-emerald-400' : 'text-slate-400'}`}>
+                {snap.petEdgeHide ? '已开启' : '已关闭'}
+              </span>
             </button>
           </div>
         </div>

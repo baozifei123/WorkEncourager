@@ -1,8 +1,10 @@
-import React from 'react';
-import { Award, CheckCircle2, Lock, Sparkles, Trophy } from 'lucide-react';
+import React, { useState } from 'react';
+import { Award, CheckCircle2, Lock, Plus, Sparkles, Trash2, Trophy } from 'lucide-react';
 import {
   AchievementBadge,
   CareerProfile,
+  CompLeaveEntry,
+  CompLeaveSummary,
   GrowthHistoryContext,
   PROGRESS_GLOWS,
   ProgressGlowId,
@@ -18,7 +20,10 @@ interface GrowthTabProps {
   pastSeasons: SeasonProfile[];
   achievements: AchievementBadge[];
   totalOvertimeSeconds: number;
-  compLeaveDays: string;
+  compLeaveSummary: CompLeaveSummary;
+  compLeaveEntries: CompLeaveEntry[];
+  onAddCompLeave: (days: number, note: string) => void;
+  onRemoveCompLeave: (id: string) => void;
   diligence: number;
   restReminderMinutes: number;
   restSeconds: number;
@@ -35,7 +40,10 @@ export const GrowthTab: React.FC<GrowthTabProps> = ({
   pastSeasons,
   achievements,
   totalOvertimeSeconds,
-  compLeaveDays,
+  compLeaveSummary,
+  compLeaveEntries,
+  onAddCompLeave,
+  onRemoveCompLeave,
   diligence,
   restReminderMinutes,
   restSeconds,
@@ -45,8 +53,17 @@ export const GrowthTab: React.FC<GrowthTabProps> = ({
   onChangeTitleStyle,
   themeClasses,
 }) => {
+  const [compDaysInput, setCompDaysInput] = useState<string>('0.5');
+  const [compNoteInput, setCompNoteInput] = useState<string>('');
   const glowSpec = PROGRESS_GLOWS[progressGlow] || PROGRESS_GLOWS.ocean;
   const unlockedCount = achievements.filter(a => a.unlocked).length;
+
+  const submitCompLeave = (overrideDays?: number) => {
+    const val = overrideDays ?? Number(compDaysInput);
+    if (!Number.isFinite(val) || val <= 0 || val > 30) return;
+    onAddCompLeave(val, compNoteInput.trim() || '调休核销');
+    setCompNoteInput('');
+  };
 
   return (
     <div className="space-y-3">
@@ -111,7 +128,8 @@ export const GrowthTab: React.FC<GrowthTabProps> = ({
               {(totalOvertimeSeconds / 3600).toFixed(2)} 小时
             </div>
             <div className={`text-[10px] mt-0.5 ${themeClasses.sub}`}>
-              折合参考调休 {compLeaveDays} 天
+              剩余参考调休 {compLeaveSummary.remainingDays.toFixed(2)} 天（已核销{' '}
+              {compLeaveSummary.usedDays.toFixed(1)} 天）
             </div>
           </div>
           <div className={`rounded-xl p-2.5 ${themeClasses.subtleBg}`}>
@@ -226,6 +244,91 @@ export const GrowthTab: React.FC<GrowthTabProps> = ({
             </div>
           ))}
         </div>
+      </section>
+
+      {/* 3.5 Comp-Leave Redemption Ledger (Deposit/Withdraw Loop) */}
+      <section className={`rounded-2xl border p-4 space-y-2.5 ${themeClasses.card}`}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold">调休支取台账（不影响历史工时与经验）</h3>
+          <span className="text-[11px] font-semibold text-emerald-400 tabular-nums">
+            余 {compLeaveSummary.remainingDays.toFixed(2)} 天
+          </span>
+        </div>
+        <div className={`text-[11px] ${themeClasses.sub}`}>
+          累计加班折算 {compLeaveSummary.earnedDays.toFixed(2)} 天 − 已核销{' '}
+          {compLeaveSummary.usedDays.toFixed(2)} 天
+        </div>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="number"
+            step="0.5"
+            min={0.5}
+            max={30}
+            value={compDaysInput}
+            onChange={e => setCompDaysInput(e.target.value)}
+            className={`w-16 px-2 py-1.5 rounded-lg border text-xs ${themeClasses.input}`}
+            placeholder="天数"
+          />
+          <input
+            type="text"
+            value={compNoteInput}
+            onChange={e => setCompNoteInput(e.target.value)}
+            onKeyDown={e => e.key === 'Enter' && submitCompLeave()}
+            className={`flex-1 px-2.5 py-1.5 rounded-lg border text-xs ${themeClasses.input}`}
+            placeholder="备注，如：周五下午调休"
+          />
+          <button
+            type="button"
+            onClick={() => submitCompLeave()}
+            className="px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs flex items-center gap-1 cursor-pointer shrink-0"
+          >
+            <Plus size={12} /> 核销
+          </button>
+        </div>
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => submitCompLeave(0.5)}
+            className={`px-2 py-1 rounded-md text-[10px] cursor-pointer ${themeClasses.btn}`}
+          >
+            快捷 -0.5 天
+          </button>
+          <button
+            type="button"
+            onClick={() => submitCompLeave(1)}
+            className={`px-2 py-1 rounded-md text-[10px] cursor-pointer ${themeClasses.btn}`}
+          >
+            快捷 -1.0 天
+          </button>
+        </div>
+        {compLeaveEntries.length > 0 && (
+          <ul className="space-y-1 max-h-28 overflow-y-auto pt-1">
+            {compLeaveEntries
+              .slice()
+              .reverse()
+              .map(entry => (
+                <li
+                  key={entry.id}
+                  className={`text-[11px] flex items-center justify-between gap-2 px-2 py-1 rounded ${themeClasses.subtleBg}`}
+                >
+                  <span className="truncate">
+                    <span className="font-mono opacity-80">{entry.date}</span> · {entry.note}
+                  </span>
+                  <span className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-amber-300">-{entry.days}天</span>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveCompLeave(entry.id)}
+                      className="text-rose-400/80 hover:text-rose-400 cursor-pointer"
+                      title="撤销此条核销"
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </span>
+                </li>
+              ))}
+          </ul>
+        )}
       </section>
 
       {/* 4. Historical Overtime Comparison */}
