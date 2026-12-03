@@ -506,6 +506,23 @@ export const MainPanel: React.FC = () => {
       } else if (action === 'cycle-mini') {
         const nextMini = bankNextMiniMode(bankMiniMode(bankRef.current.settings));
         updateSettings({ miniMode: nextMini, miniInfo: nextMini !== 'hidden' });
+      } else if (action.startsWith('set-skin:')) {
+        const skin = action.slice('set-skin:'.length) as PetSkinId;
+        if (skin in PET_SKINS) {
+          updateSettings({ petSkin: skin });
+          showToast(`桌宠皮肤已切换：${PET_SKINS[skin].label}`);
+        }
+      } else if (action.startsWith('set-scale:')) {
+        const val = Number(action.slice('set-scale:'.length));
+        if (val === 0.8 || val === 1 || val === 1.25) {
+          updateSettings({ petScale: val });
+          showToast(`桌宠尺寸已切至 ${Math.round(val * 100)}%`);
+        }
+      } else if (action.startsWith('set-mini:')) {
+        const m = action.slice('set-mini:'.length);
+        if (m === 'always' || m === 'hover' || m === 'hidden') {
+          updateSettings({ miniMode: m, miniInfo: m !== 'hidden' });
+        }
       } else if (action === 'cycle-scale') {
         const nextScale = bankNextPetScale(bankPetScale(bankRef.current.settings));
         updateSettings({ petScale: nextScale });
@@ -1099,6 +1116,7 @@ export const MainPanel: React.FC = () => {
 
   return (
     <div
+      data-theme={theme}
       className={`flex flex-col h-full transition-colors ${themeClasses.root}`}
       style={getThemeBackgroundStyle(theme, themeAlpha)}
     >

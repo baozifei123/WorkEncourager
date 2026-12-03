@@ -6,7 +6,6 @@ import {
   ENCOURAGEMENT_QUOTES,
   MaskMode,
   MiniMode,
-  PET_SKINS,
   PROGRESS_GLOWS,
   PetSkinId,
   ProgressGlowId,
@@ -104,18 +103,6 @@ const DEFAULT_SNAP: PetSnapshot = {
   levelUpEvent: null,
 };
 
-const MINI_MODE_LABELS: Record<MiniMode, string> = {
-  always: '常显',
-  hover: '悬停',
-  hidden: '隐藏',
-};
-
-const SCALE_LABELS: Record<number, string> = {
-  0.8: '小 80%',
-  1: '中 100%',
-  1.25: '大 125%',
-};
-
 const MASK_MODE_TITLES: Record<MaskMode, string> = {
   full: '当前全遮 · 点击切至尾数',
   partial: '当前半隐 · 点击切至明文',
@@ -137,7 +124,6 @@ export const PetWindow: React.FC = () => {
   const [celebrateUntil, setCelebrateUntil] = useState<number>(0);
   const [levelUpBubble, setLevelUpBubble] = useState('');
   const [clickBubble, setClickBubble] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
   const [floatingExps, setFloatingExps] = useState<FloatingExp[]>([]);
   const [dockedSide, setDockedSide] = useState<'left' | 'right' | null>(null);
   const [isTucked, setIsTucked] = useState(false);
@@ -274,15 +260,9 @@ export const PetWindow: React.FC = () => {
       // outside Tauri runtime
     }
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-
     return () => {
       document.body.classList.remove('pet-mode');
       window.clearInterval(blinkTimer);
-      window.removeEventListener('keydown', onKeyDown);
       if (bubbleTimerRef.current) window.clearTimeout(bubbleTimerRef.current);
       if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
       if (tuckTimerRef.current) window.clearTimeout(tuckTimerRef.current);
@@ -320,7 +300,7 @@ export const PetWindow: React.FC = () => {
     }
     setHoverCardVisible(false);
 
-    if (snapRef.current.petEdgeHide && !menuOpen && !snapRef.current.petReminder) {
+    if (snapRef.current.petEdgeHide && !snapRef.current.petReminder) {
       if (tuckTimerRef.current) window.clearTimeout(tuckTimerRef.current);
       tuckTimerRef.current = window.setTimeout(async () => {
         tuckTimerRef.current = null;
@@ -396,7 +376,7 @@ export const PetWindow: React.FC = () => {
   };
 
   const handlePetMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0 || menuOpen) return;
+    if (e.button !== 0) return;
     dragStartRef.current = { x: e.clientX, y: e.clientY, dragged: false };
   };
 
@@ -429,7 +409,7 @@ export const PetWindow: React.FC = () => {
   const handlePetMouseUp = () => {
     const start = dragStartRef.current;
     dragStartRef.current = null;
-    if (!start || start.dragged || menuOpen || Date.now() < ignoreNextClickUntilRef.current) {
+    if (!start || start.dragged || Date.now() < ignoreNextClickUntilRef.current) {
       return;
     }
 
@@ -449,14 +429,27 @@ export const PetWindow: React.FC = () => {
       window.clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
     }
-    setMenuOpen(false);
     setHoverCardVisible(false);
     void handleToggleMain();
   };
 
-  const runMenuAction = (fn: () => void) => {
-    setMenuOpen(false);
-    fn();
+  const handleOpenNativeContextMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setHoverCardVisible(false);
+    const cur = snapRef.current;
+    const mode: MiniMode = cur.miniMode ?? (cur.miniInfo === false ? 'hidden' : 'always');
+    void invoke('show_pet_context_menu', {
+      state: {
+        tracking: cur.tracking,
+        skin: cur.skin ?? 'default',
+        has_custom_skin: Boolean(cur.customImage),
+        pet_scale: cur.petScale === 0.8 || cur.petScale === 1.25 ? cur.petScale : 1,
+        mini_mode: mode,
+        pet_edge_hide: Boolean(cur.petEdgeHide),
+        sprint_active: Boolean(cur.sprintActive),
+        sprint_remaining: cur.sprintRemainingText ?? '',
+      },
+    }).catch(() => {});
   };
 
   const motionEnabled = snap.motion !== false;
@@ -483,10 +476,9 @@ export const PetWindow: React.FC = () => {
   const imgSrc = bankPetSpriteUrl(snap.skin, poseName, snap.customImage);
 
   const displayBubble = levelUpBubble || clickBubble || snap.bubble;
-  const activeReminder = !menuOpen ? snap.petReminder : null;
+  const activeReminder = snap.petReminder;
   const showHoverSummary =
-    hoverCardVisible && !menuOpen && !activeReminder && !levelUpBubble && !clickBubble;
-  const skinLabel = PET_SKINS[snap.skin]?.label ?? '默认小鲸';
+    hoverCardVisible && !activeReminder && !levelUpBubble && !clickBubble;
   const currentMaskMode: MaskMode = snap.maskMode ?? 'partial';
 
   const isOvertime = Boolean(snap.overtime);
@@ -507,11 +499,7 @@ export const PetWindow: React.FC = () => {
       className="relative w-full h-full flex flex-col items-center justify-end pb-1.5 select-none"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      onContextMenu={e => {
-        e.preventDefault();
-        setHoverCardVisible(false);
-        setMenuOpen(prev => !prev);
-      }}
+      onContextMenu={handleOpenNativeContextMenu}
       title="拖动移动 · 单击听鼓励 · 双击展开面板 · 右键菜单"
     >
       {/* Top Overlay Area: Interactive Reminder > Hover Summary > Speech Bubble */}
@@ -602,8 +590,7 @@ export const PetWindow: React.FC = () => {
             )}
           </div>
         ) : (
-          displayBubble &&
-          !menuOpen && (
+          displayBubble && (
             <div
               className={`px-2.5 py-1 rounded-2xl border text-[10px] leading-snug shadow-lg max-w-[208px] text-center ${
                 levelUpBubble
@@ -736,115 +723,6 @@ export const PetWindow: React.FC = () => {
           </div>
         )}
       </div>
-
-      {/* Compact Floating Context Menu */}
-      {menuOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/15"
-          onClick={() => setMenuOpen(false)}
-          onContextMenu={e => {
-            e.preventDefault();
-            setMenuOpen(false);
-          }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            className="w-[192px] rounded-xl bg-slate-900/96 border border-slate-600/70 shadow-2xl p-1.5 text-[11px] text-slate-100 backdrop-blur max-h-[248px] overflow-y-auto"
-          >
-            <button
-              type="button"
-              onClick={() => runMenuAction(() => void handleToggleMain())}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
-            >
-              <span>打开 / 收起面板</span>
-              <span className="text-[10px] text-slate-400">双击</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => runMenuAction(() => sendAction('cycle-mask'))}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
-            >
-              <span>切换隐私遮罩</span>
-              <span className="text-[10px] text-slate-400">点金额</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => runMenuAction(() => sendAction('toggle-tracking'))}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
-            >
-              <span>{snap.tracking ? '暂停计时' : '开始计时'}</span>
-              <span
-                className={`text-[10px] ${snap.tracking ? 'text-emerald-400' : 'text-amber-300'}`}
-              >
-                {snap.tracking ? '运行中' : '已暂停'}
-              </span>
-            </button>
-            <div className="my-1 border-t border-slate-700/70" />
-            {snap.sprintActive ? (
-              <button
-                type="button"
-                onClick={() => runMenuAction(() => sendAction('stop-sprint'))}
-                className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-rose-500/25 flex items-center justify-between text-rose-300 cursor-pointer"
-              >
-                <span>结束专注冲刺</span>
-                <span className="text-[10px] font-mono">{snap.sprintRemainingText}</span>
-              </button>
-            ) : (
-              <div className="flex gap-1 px-1 py-0.5">
-                <button
-                  type="button"
-                  onClick={() => runMenuAction(() => sendAction('start-sprint-25'))}
-                  className="flex-1 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 text-[10px] cursor-pointer"
-                >
-                  冲刺 25m
-                </button>
-                <button
-                  type="button"
-                  onClick={() => runMenuAction(() => sendAction('start-sprint-45'))}
-                  className="flex-1 py-1 rounded-md bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 text-[10px] cursor-pointer"
-                >
-                  冲刺 45m
-                </button>
-              </div>
-            )}
-            <div className="my-1 border-t border-slate-700/70" />
-            <button
-              type="button"
-              onClick={() => runMenuAction(() => sendAction('cycle-skin'))}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
-            >
-              <span>切换皮肤</span>
-              <span className="text-[10px] text-sky-300 truncate max-w-[70px]">{skinLabel}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => runMenuAction(() => sendAction('cycle-scale'))}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
-            >
-              <span>桌宠尺寸</span>
-              <span className="text-[10px] text-sky-300">{SCALE_LABELS[petScale] || '中 100%'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => runMenuAction(() => sendAction('cycle-mini'))}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
-            >
-              <span>迷你条模式</span>
-              <span className="text-[10px] text-sky-300">{MINI_MODE_LABELS[effectiveMiniMode]}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => runMenuAction(() => sendAction('toggle-edge-hide'))}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
-            >
-              <span>贴边半藏</span>
-              <span className={`text-[10px] ${snap.petEdgeHide ? 'text-emerald-400' : 'text-slate-400'}`}>
-                {snap.petEdgeHide ? '已开启' : '已关闭'}
-              </span>
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

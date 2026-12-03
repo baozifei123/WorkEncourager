@@ -1,12 +1,12 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 struct QuittingFlag(AtomicBool);
@@ -741,6 +741,128 @@ fn trigger_action_from_pet(app: AppHandle, action: String) {
     let _ = app.emit("workbank:pet-action", action);
 }
 
+#[derive(Deserialize)]
+pub struct PetMenuState {
+    pub tracking: bool,
+    pub skin: String,
+    pub has_custom_skin: bool,
+    pub pet_scale: f64,
+    pub mini_mode: String,
+    pub pet_edge_hide: bool,
+    pub sprint_active: bool,
+    pub sprint_remaining: String,
+}
+
+#[tauri::command]
+fn show_pet_context_menu(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: PetMenuState,
+) -> Result<(), String> {
+    let toggle_main = MenuItem::with_id(&app, "pet_toggle_main", "打开 / 收起工时面板", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let cycle_mask = MenuItem::with_id(&app, "pet_cycle_mask", "切换隐私遮罩（全遮 / 半隐 / 明文）", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let toggle_track = MenuItem::with_id(
+        &app,
+        "pet_toggle_tracking",
+        if state.tracking { "暂停计时" } else { "开始计时" },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Sprint submenu
+    let sprint_25 = MenuItem::with_id(&app, "pet_sprint_25", "专注冲刺 25 分钟", !state.sprint_active, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let sprint_45 = MenuItem::with_id(&app, "pet_sprint_45", "专注冲刺 45 分钟", !state.sprint_active, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let sprint_stop_label = if state.sprint_active && !state.sprint_remaining.is_empty() {
+        format!("结束当前冲刺（余 {}）", state.sprint_remaining)
+    } else {
+        "结束当前冲刺".to_string()
+    };
+    let sprint_stop = MenuItem::with_id(&app, "pet_sprint_stop", &sprint_stop_label, state.sprint_active, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let sprint_sub = Submenu::with_items(&app, "专注冲刺", true, &[&sprint_25, &sprint_45, &sprint_stop])
+        .map_err(|e| e.to_string())?;
+
+    // Skin submenu
+    let skin_default = CheckMenuItem::with_id(&app, "pet_skin_default", "默认小鲸", true, state.skin == "default", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let skin_warm = CheckMenuItem::with_id(&app, "pet_skin_warm-assistant", "暖色伪装", true, state.skin == "warm-assistant", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let skin_armored = CheckMenuItem::with_id(&app, "pet_skin_armored-whale", "紫翼伪装", true, state.skin == "armored-whale", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let skin_custom = CheckMenuItem::with_id(
+        &app,
+        "pet_skin_custom",
+        if state.has_custom_skin { "自定义图片" } else { "自定义图片（请先在设置导入）" },
+        state.has_custom_skin,
+        state.skin == "custom",
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let skin_sub = Submenu::with_items(
+        &app,
+        "切换皮肤",
+        true,
+        &[&skin_default, &skin_warm, &skin_armored, &skin_custom],
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Scale submenu
+    let scale_80 = CheckMenuItem::with_id(&app, "pet_scale_0.8", "小巧（80%）", true, (state.pet_scale - 0.8).abs() < 0.05, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let scale_100 = CheckMenuItem::with_id(&app, "pet_scale_1", "标准（100%）", true, (state.pet_scale - 1.0).abs() < 0.05, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let scale_125 = CheckMenuItem::with_id(&app, "pet_scale_1.25", "大号（125%）", true, (state.pet_scale - 1.25).abs() < 0.05, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let scale_sub = Submenu::with_items(&app, "桌宠尺寸", true, &[&scale_80, &scale_100, &scale_125])
+        .map_err(|e| e.to_string())?;
+
+    // Mini bar mode submenu
+    let mini_always = CheckMenuItem::with_id(&app, "pet_mini_always", "常显", true, state.mini_mode == "always", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let mini_hover = CheckMenuItem::with_id(&app, "pet_mini_hover", "仅悬停显示", true, state.mini_mode == "hover", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let mini_hidden = CheckMenuItem::with_id(&app, "pet_mini_hidden", "隐藏", true, state.mini_mode == "hidden", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let mini_sub = Submenu::with_items(&app, "迷你信息条", true, &[&mini_always, &mini_hover, &mini_hidden])
+        .map_err(|e| e.to_string())?;
+
+    let edge_hide = CheckMenuItem::with_id(&app, "pet_toggle_edge_hide", "贴边自动半藏", true, state.pet_edge_hide, None::<&str>)
+        .map_err(|e| e.to_string())?;
+
+    let sep1 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
+    let sep2 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
+    let open_dir_item = MenuItem::with_id(&app, "pet_open_dir", "打开账本目录", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let quit_item = MenuItem::with_id(&app, "pet_quit", "彻底退出上班鼓励器", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+
+    let menu = Menu::with_items(
+        &app,
+        &[
+            &toggle_main,
+            &cycle_mask,
+            &toggle_track,
+            &sep1,
+            &sprint_sub,
+            &skin_sub,
+            &scale_sub,
+            &mini_sub,
+            &edge_hide,
+            &sep2,
+            &open_dir_item,
+            &quit_item,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+
+    window.popup_menu(&menu).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn quit_app(app: AppHandle) {
     if let Some(flag) = app.try_state::<QuittingFlag>() {
@@ -845,6 +967,46 @@ pub fn run() {
 
             Ok(())
         })
+        .on_menu_event(|handle, event| {
+            let id = event.id.as_ref();
+            match id {
+                "pet_toggle_main" => {
+                    toggle_main_window(handle.clone());
+                    snap_main_near_pet(handle.clone());
+                }
+                "pet_cycle_mask" => {
+                    let _ = handle.emit("workbank:pet-action", "cycle-mask");
+                }
+                "pet_toggle_tracking" => {
+                    let _ = handle.emit("workbank:pet-action", "toggle-tracking");
+                }
+                "pet_sprint_25" => {
+                    let _ = handle.emit("workbank:pet-action", "start-sprint-25");
+                }
+                "pet_sprint_45" => {
+                    let _ = handle.emit("workbank:pet-action", "start-sprint-45");
+                }
+                "pet_sprint_stop" => {
+                    let _ = handle.emit("workbank:pet-action", "stop-sprint");
+                }
+                "pet_toggle_edge_hide" => {
+                    let _ = handle.emit("workbank:pet-action", "toggle-edge-hide");
+                }
+                "pet_open_dir" => {
+                    let _ = open_data_dir();
+                }
+                "pet_quit" => quit_app(handle.clone()),
+                _ => {
+                    if let Some(skin) = id.strip_prefix("pet_skin_") {
+                        let _ = handle.emit("workbank:pet-action", format!("set-skin:{skin}"));
+                    } else if let Some(scale) = id.strip_prefix("pet_scale_") {
+                        let _ = handle.emit("workbank:pet-action", format!("set-scale:{scale}"));
+                    } else if let Some(mode) = id.strip_prefix("pet_mini_") {
+                        let _ = handle.emit("workbank:pet-action", format!("set-mini:{mode}"));
+                    }
+                }
+            }
+        })
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
@@ -888,6 +1050,7 @@ pub fn run() {
             set_pet_edge_tucked,
             pick_import_ledger_file,
             save_binary_file,
+            show_pet_context_menu,
             quit_app
         ])
         .build(tauri::generate_context!())
