@@ -1,19 +1,25 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
   Activity,
   Award,
   Calendar,
-  Download,
+  CheckCircle2,
   Eye,
   EyeOff,
-  FolderOpen,
+  Lock,
+  Minimize2,
   Pause,
+  Pin,
   Play,
   Plus,
   Settings,
   Sparkles,
+  Stamp,
+  Target,
+  Trash2,
+  Trophy,
 } from 'lucide-react';
 import {
   BankSettings,
@@ -23,29 +29,44 @@ import {
   PetSkinId,
   ThemeMode,
   WorkBank,
+  bankAutoMaskTarget,
   bankDate,
   bankDayAmount,
   bankDefaultMaskMode,
   bankDiligencePercentile,
   bankFormatDuration,
   bankFormatMoney,
+  bankGoalProgress,
+  bankGrowthHistoryContext,
   bankGrowthProfile,
   bankIsOvertimeMode,
+  bankIsRestDay,
+  bankLockMode,
+  bankMaskTimeout,
+  bankMiniMode,
   bankMonth,
   bankNextMaskMode,
+  bankNextMiniMode,
   bankOvertime,
   bankProgressPercent,
+  bankRestReminder,
   bankSnapshotForDate,
+  bankThemeAlpha,
   bankToCsv,
   bankTotalOvertimeSeconds,
   defaultBank,
   defaultSettings,
 } from '../lib/bankCore';
+import { HistoryTab } from '../components/HistoryTab';
+import { ReceiptModal } from '../components/ReceiptModal';
+import { SettingsTab } from '../components/SettingsTab';
+import { THEME_LABELS, getThemeTokens } from '../components/theme';
 
 interface InputSample {
   now_ms: number;
   idle_ms: number;
   last_input_ms: number;
+  is_locked?: boolean;
 }
 
 interface LedgerReadResult {
@@ -56,8 +77,28 @@ interface LedgerReadResult {
 }
 
 const IDLE_LIMIT_MS = 60_000;
+const SKIN_ORDER: PetSkinId[] = ['default', 'warm-assistant', 'armored-whale', 'custom'];
 
 type TabId = 'today' | 'growth' | 'history' | 'settings';
+
+function formatEndCountdown(endTime: string, tracking: boolean): string {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(endTime || '18:00');
+  if (!match) return '计划下班 18:00';
+  if (!tracking) return `计划下班 ${endTime}`;
+  const now = new Date();
+  const target = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    Number(match[1]),
+    Number(match[2]),
+    0,
+    0,
+  ).getTime();
+  const diffSec = Math.floor((target - now.getTime()) / 1000);
+  if (diffSec > 0) return `距下班 ${bankFormatDuration(diffSec)}`;
+  return `已过下班 ${bankFormatDuration(-diffSec)}`;
+}
 
 export const MainPanel: React.FC = () => {
   const [bank, setBank] = useState<WorkBank>(defaultBank());
@@ -65,10 +106,17 @@ export const MainPanel: React.FC = () => {
   const [maskMode, setMaskMode] = useState<MaskMode>('partial');
   const [tracking, setTracking] = useState<boolean>(true);
   const [isActive, setIsActive] = useState<boolean>(true);
+  const [isLocked, setIsLocked] = useState<boolean>(false);
+  const [signedOff, setSignedOff] = useState<boolean>(false);
+  const [receiptOpen, setReceiptOpen] = useState<boolean>(false);
   const [fatalError, setFatalError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string>('');
   const [ledgerPath, setLedgerPath] = useState<string>('');
   const [petVisible, setPetVisible] = useState<boolean>(true);
+  const [autoLaunch, setAutoLaunch] = useState<boolean>(false);
+  const [customPetImage, setCustomPetImage] = useState<string | null>(null);
+  const [goalCelebration, setGoalCelebration] = useState<string>('');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Manual note input
   const [noteMinutes, setNoteMinutes] = useState<string>('30');
@@ -78,22 +126,107 @@ export const MainPanel: React.FC = () => {
   const [restSeconds, setRestSeconds] = useState<number>(0);
   const [restAlert, setRestAlert] = useState<boolean>(false);
 
+  // Refs to prevent stale closures inside timers/listeners
   const bankRef = useRef<WorkBank>(bank);
   bankRef.current = bank;
   const trackingRef = useRef<boolean>(tracking);
   trackingRef.current = tracking;
   const maskModeRef = useRef<MaskMode>(maskMode);
   maskModeRef.current = maskMode;
+  const customImageRef = useRef<string | null>(customPetImage);
+  customImageRef.current = customPetImage;
+  const lockedRef = useRef<boolean>(isLocked);
+  lockedRef.current = isLocked;
+  const lockPausedTrackingRef = useRef<boolean>(false);
+  const signedOffRef = useRef<boolean>(signedOff);
+  signedOffRef.current = signedOff;
   const dirtyRef = useRef<boolean>(false);
   const fatalRef = useRef<boolean>(false);
   const lastTickRef = useRef<number>(Date.now());
+  const autoMaskTimerRef = useRef<number | null>(null);
+  const celebrateBubbleRef = useRef<{ text: string; until: number }>({ text: '', until: 0 });
+  const seenGoalsRef = useRef<{ day: string; count: number } | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setStatusNotice(msg);
-    window.setTimeout(() => setStatusNotice(prev => (prev === msg ? '' : prev)), 2800);
-  };
+    window.setTimeout(() => setStatusNotice(prev => (prev === msg ? '' : prev)), 3200);
+  }, []);
 
-  // Initial load from %LOCALAPPDATA%\上班鼓励器\workbank.json
+  const persistNow = useCallback(
+    async (snapshot: WorkBank) => {
+      if (fatalRef.current) return;
+      try {
+        await invoke('save_ledger', { content: JSON.stringify(snapshot, null, 2) });
+        dirtyRef.current = false;
+      } catch (err) {
+        showToast(`保存失败：${String(err)}`);
+      }
+    },
+    [showToast],
+  );
+
+  const updateSettings = useCallback(
+    (patch: Partial<BankSettings>) => {
+      setBank(prev => {
+        const nextSettings: BankSettings = { ...prev.settings, ...patch };
+        const nextDays = { ...prev.days };
+        // If today was previously unconfigured in days mode and is now valid, refresh today's snapshot only
+        const today = bankDate(Date.now());
+        const existingToday = nextDays[today];
+        if (existingToday && existingToday.unconfigured) {
+          const snap = bankSnapshotForDate(nextSettings, today);
+          if (snap) {
+            nextDays[today] = {
+              ...existingToday,
+              ...snap,
+              unconfigured: false,
+            };
+          }
+        }
+        const next: WorkBank = { ...prev, settings: nextSettings, days: nextDays };
+        dirtyRef.current = true;
+        void persistNow(next);
+        return next;
+      });
+
+      if (typeof patch.petOnTop === 'boolean') {
+        void invoke('set_pet_always_on_top', { onTop: patch.petOnTop }).catch(() => {});
+      }
+      if (typeof patch.alwaysOnTop === 'boolean') {
+        void invoke('set_main_always_on_top', { onTop: patch.alwaysOnTop }).catch(() => {});
+      }
+      if (patch.maskMode) {
+        setMaskMode(patch.maskMode);
+      }
+    },
+    [persistNow],
+  );
+
+  // Auto-mask timer when privacy mask is revealed ('none')
+  useEffect(() => {
+    if (autoMaskTimerRef.current) {
+      window.clearTimeout(autoMaskTimerRef.current);
+      autoMaskTimerRef.current = null;
+    }
+    const timeoutSec = bankMaskTimeout(bank.settings);
+    if (maskMode !== 'none' || timeoutSec <= 0) return;
+
+    autoMaskTimerRef.current = window.setTimeout(() => {
+      autoMaskTimerRef.current = null;
+      const target = bankAutoMaskTarget(bankRef.current.settings);
+      setMaskMode(target);
+      showToast(`已自动恢复隐私遮罩（${target === 'full' ? '全遮' : '尾数'}）`);
+    }, timeoutSec * 1000);
+
+    return () => {
+      if (autoMaskTimerRef.current) {
+        window.clearTimeout(autoMaskTimerRef.current);
+        autoMaskTimerRef.current = null;
+      }
+    };
+  }, [maskMode, bank.settings.maskTimeoutSeconds, bank.settings.maskMode, showToast]);
+
+  // Initial load: ledger, custom pet image, auto-launch, saved pet position, and pet action listener
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -108,18 +241,38 @@ export const MainPanel: React.FC = () => {
         }
         if (res.content) {
           const parsed = JSON.parse(res.content) as Partial<WorkBank>;
+          const mergedSettings: BankSettings = {
+            ...defaultSettings(),
+            ...(parsed.settings ?? {}),
+            themeAlpha: bankThemeAlpha(parsed.settings),
+          };
           const merged: WorkBank = {
             version: parsed.version ?? 1,
-            settings: { ...defaultSettings(), ...(parsed.settings ?? {}) },
+            settings: mergedSettings,
             days: parsed.days ?? {},
           };
           setBank(merged);
           setMaskMode(bankDefaultMaskMode(merged.settings));
           if (typeof merged.settings.petOnTop === 'boolean') {
-            void invoke('set_pet_always_on_top', { onTop: merged.settings.petOnTop });
+            void invoke('set_pet_always_on_top', { onTop: merged.settings.petOnTop }).catch(
+              () => {},
+            );
           }
           if (typeof merged.settings.alwaysOnTop === 'boolean') {
-            void invoke('set_main_always_on_top', { onTop: merged.settings.alwaysOnTop });
+            void invoke('set_main_always_on_top', { onTop: merged.settings.alwaysOnTop }).catch(
+              () => {},
+            );
+          }
+          if (
+            typeof merged.settings.petX === 'number' &&
+            Number.isFinite(merged.settings.petX) &&
+            typeof merged.settings.petY === 'number' &&
+            Number.isFinite(merged.settings.petY)
+          ) {
+            void invoke('position_pet_window', {
+              x: Math.round(merged.settings.petX),
+              y: Math.round(merged.settings.petY),
+            }).catch(() => {});
           }
           if (res.from_backup) {
             showToast('主账本已从 .bak 备份安全恢复');
@@ -131,13 +284,68 @@ export const MainPanel: React.FC = () => {
           setFatalError(String(err));
         }
       }
+
+      // Load optional custom pet image & auto-launch status
+      try {
+        const img = await invoke<string | null>('get_custom_pet_image');
+        if (mounted && img) setCustomPetImage(img);
+      } catch {
+        // ignore if command not ready
+      }
+      try {
+        const enabled = await invoke<boolean>('get_auto_launch');
+        if (mounted) setAutoLaunch(Boolean(enabled));
+      } catch {
+        // ignore if command not ready
+      }
     })();
 
-    const unlistenPromise = listen<string>('workbank:pet-action', event => {
-      if (event.payload === 'cycle-mask') {
+    const unlistenPromise = listen<string>('workbank:pet-action', async event => {
+      const action = event.payload || '';
+      if (action === 'cycle-mask') {
         setMaskMode(prev => bankNextMaskMode(prev));
-      } else if (event.payload === 'toggle-tracking') {
-        setTracking(prev => !prev);
+      } else if (action === 'toggle-tracking') {
+        setTracking(prev => {
+          const next = !prev;
+          if (next) setSignedOff(false);
+          return next;
+        });
+      } else if (action === 'cycle-skin') {
+        const available = customImageRef.current
+          ? SKIN_ORDER
+          : SKIN_ORDER.filter(s => s !== 'custom');
+        const current = bankRef.current.settings.petSkin ?? 'default';
+        const idx = available.indexOf(current);
+        const nextSkin = available[(idx + 1) % available.length];
+        updateSettings({ petSkin: nextSkin });
+        showToast(`桌宠皮肤已切换：${PET_SKINS[nextSkin].label}`);
+      } else if (action === 'cycle-mini') {
+        const nextMini = bankNextMiniMode(bankMiniMode(bankRef.current.settings));
+        updateSettings({ miniMode: nextMini, miniInfo: nextMini !== 'hidden' });
+      } else if (action === 'pet-moved' || action.startsWith('pet-moved:')) {
+        let x: number | null = null;
+        let y: number | null = null;
+        if (action.startsWith('pet-moved:')) {
+          const parts = action.slice('pet-moved:'.length).split(',').map(Number);
+          if (parts.length === 2 && Number.isFinite(parts[0]) && Number.isFinite(parts[1])) {
+            x = Math.round(parts[0]);
+            y = Math.round(parts[1]);
+          }
+        }
+        if (x === null || y === null) {
+          try {
+            const pos = await invoke<{ x: number; y: number } | null>('get_pet_position');
+            if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+              x = Math.round(pos.x);
+              y = Math.round(pos.y);
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (x !== null && y !== null) {
+          updateSettings({ petX: x, petY: y });
+        }
       }
     });
 
@@ -145,19 +353,9 @@ export const MainPanel: React.FC = () => {
       mounted = false;
       void unlistenPromise.then(fn => fn());
     };
-  }, []);
+  }, [showToast, updateSettings]);
 
   // Periodic save (every 5s if dirty)
-  const persistNow = async (snapshot: WorkBank) => {
-    if (fatalRef.current) return;
-    try {
-      await invoke('save_ledger', { content: JSON.stringify(snapshot, null, 2) });
-      dirtyRef.current = false;
-    } catch (err) {
-      showToast(`保存失败：${String(err)}`);
-    }
-  };
-
   useEffect(() => {
     const saveTimer = window.setInterval(() => {
       if (dirtyRef.current && !fatalRef.current) {
@@ -165,25 +363,61 @@ export const MainPanel: React.FC = () => {
       }
     }, 5000);
     return () => window.clearInterval(saveTimer);
-  }, []);
+  }, [persistNow]);
 
-  // Main 1-second sampling loop using native Rust GetLastInputInfo
+  // Main 1-second sampling loop using native Rust GetLastInputInfo + lock-screen detection
   useEffect(() => {
     lastTickRef.current = Date.now();
     const timer = window.setInterval(async () => {
       if (fatalRef.current) return;
       const now = Date.now();
+      setNowMs(now);
       const dtSec = Math.min(3, Math.max(0, (now - lastTickRef.current) / 1000));
       lastTickRef.current = now;
 
-      let activeNow = false;
-      if (trackingRef.current) {
-        try {
-          const sample = await invoke<InputSample>('get_last_input_sample');
-          activeNow = sample.idle_ms < IDLE_LIMIT_MS;
-        } catch {
-          activeNow = true;
+      let sample: InputSample | null = null;
+      try {
+        sample = await invoke<InputSample>('get_last_input_sample');
+      } catch {
+        sample = null;
+      }
+
+      // Lock-screen handling (off / manual / auto)
+      const lockMode = bankLockMode(bankRef.current.settings);
+      const sampleLocked = Boolean(sample?.is_locked);
+      if (lockMode !== 'off') {
+        if (sampleLocked && !lockedRef.current) {
+          lockedRef.current = true;
+          setIsLocked(true);
+          lockPausedTrackingRef.current = trackingRef.current;
+          if (trackingRef.current) {
+            trackingRef.current = false;
+            setTracking(false);
+          }
+        } else if (!sampleLocked && lockedRef.current) {
+          lockedRef.current = false;
+          setIsLocked(false);
+          const shouldResume = lockPausedTrackingRef.current;
+          lockPausedTrackingRef.current = false;
+          if (shouldResume) {
+            if (lockMode === 'auto') {
+              trackingRef.current = true;
+              setTracking(true);
+              showToast('Windows 已解锁，小鲸自动继续记录（锁屏期间不补算）');
+            } else {
+              showToast('Windows 已解锁，计时仍暂停，确认后请手动继续');
+            }
+          }
         }
+      } else if (lockedRef.current) {
+        lockedRef.current = false;
+        setIsLocked(false);
+        lockPausedTrackingRef.current = false;
+      }
+
+      let activeNow = false;
+      if (trackingRef.current && !(lockMode !== 'off' && lockedRef.current)) {
+        activeNow = sample ? sample.idle_ms < IDLE_LIMIT_MS : true;
       }
       setIsActive(activeNow);
 
@@ -199,7 +433,13 @@ export const MainPanel: React.FC = () => {
           const snap = bankSnapshotForDate(currentBank.settings, todayKey);
           nextDay = snap
             ? { activeSeconds: dtSec, ...snap }
-            : { activeSeconds: dtSec, dayHours: currentBank.settings.dayHours, hourlyRate: 0, unconfigured: true };
+            : {
+                activeSeconds: dtSec,
+                calculationMode: currentBank.settings.calculationMode,
+                dayHours: currentBank.settings.dayHours,
+                hourlyRate: 0,
+                unconfigured: true,
+              };
         }
         currentBank = {
           ...currentBank,
@@ -208,7 +448,7 @@ export const MainPanel: React.FC = () => {
         dirtyRef.current = true;
         setBank(currentBank);
 
-        const remindMin = currentBank.settings.restReminderMinutes ?? 0;
+        const remindMin = bankRestReminder(currentBank.settings);
         if (remindMin > 0) {
           setRestSeconds(prev => {
             const next = prev + dtSec;
@@ -226,13 +466,26 @@ export const MainPanel: React.FC = () => {
       const earned = day ? bankDayAmount(day) : 0;
       const pct = bankProgressPercent(day);
       const overtimeMode = bankIsOvertimeMode(day, activeNow);
-      let pose: string = 'character';
-      if (!trackingRef.current) pose = 'tired';
+      let pose = 'character';
+      if (lockedRef.current && lockMode !== 'off') pose = 'tired';
+      else if (!trackingRef.current) pose = signedOffRef.current ? 'celebrate' : 'tired';
       else if (overtimeMode) pose = 'sprint';
       else if (pct >= 100) pose = 'celebrate';
       else if (activeNow) pose = 'working';
       else pose = 'wave';
 
+      let bubble = '';
+      if (celebrateBubbleRef.current.until > now) {
+        bubble = celebrateBubbleRef.current.text;
+      } else if (lockedRef.current && lockMode !== 'off') {
+        bubble = '已锁屏，计时暂停中';
+      } else if (overtimeMode) {
+        bubble = '进入加班成长模式，注意休息！';
+      } else if (pct >= 100) {
+        bubble = '今日计划工时已满，太棒了！';
+      }
+
+      const miniMode = bankMiniMode(currentBank.settings);
       void invoke('broadcast_pet_snapshot', {
         payload: {
           moneyText: bankFormatMoney(earned, 2, maskModeRef.current),
@@ -241,89 +494,103 @@ export const MainPanel: React.FC = () => {
           active: activeNow,
           tracking: trackingRef.current,
           overtime: overtimeMode,
+          locked: lockedRef.current && lockMode !== 'off',
           pose,
           skin: currentBank.settings.petSkin ?? 'default',
-          miniInfo: currentBank.settings.miniInfo !== false,
-          bubble: overtimeMode
-            ? '进入加班成长模式，注意休息！'
-            : pct >= 100
-              ? '今日计划工时已满，太棒了！'
-              : '',
+          customImage: customImageRef.current,
+          miniMode,
+          miniInfo: miniMode !== 'hidden',
+          bubble,
+          theme: currentBank.settings.theme ?? 'deep',
         },
-      });
+      }).catch(() => {});
     }, 1000);
 
     return () => window.clearInterval(timer);
-  }, []);
+  }, [showToast]);
 
-  const todayKey = bankDate(Date.now());
-  const todayDay: DayRecord = bank.days[todayKey] ?? {
-    activeSeconds: 0,
-    ...(bankSnapshotForDate(bank.settings, todayKey) ?? {
+  const todayKey = bankDate(nowMs);
+  const todayDay: DayRecord = useMemo(() => {
+    const existing = bank.days[todayKey];
+    if (existing) return existing;
+    const snap = bankSnapshotForDate(bank.settings, todayKey);
+    if (snap) return { activeSeconds: 0, ...snap };
+    return {
+      activeSeconds: 0,
       calculationMode: bank.settings.calculationMode,
-      dayHours: bank.settings.dayHours,
-      hourlyRate: bank.settings.salary / Math.max(1, bank.settings.monthHours),
-    }),
-  };
+      dayHours: bank.settings.calculationMode === 'days' ? 0 : bank.settings.dayHours,
+      hourlyRate:
+        bank.settings.calculationMode === 'days'
+          ? 0
+          : bank.settings.salary / Math.max(1, bank.settings.monthHours),
+      unconfigured: bank.settings.calculationMode === 'days',
+    };
+  }, [bank.days, bank.settings, todayKey]);
 
   const todayEarned = bankDayAmount(todayDay);
   const todayOvertime = bankOvertime(todayDay);
   const todayPct = Math.min(100, bankProgressPercent(todayDay));
   const monthKey = todayKey.substring(0, 7);
-  const monthTotals = bankMonth(bank.days, monthKey);
-  const totalOvertime = bankTotalOvertimeSeconds(bank.days);
-  const growth = bankGrowthProfile(totalOvertime);
+  const monthTotals = useMemo(() => bankMonth(bank.days, monthKey), [bank.days, monthKey]);
+  const totalOvertime = useMemo(() => bankTotalOvertimeSeconds(bank.days), [bank.days]);
+  const growth = useMemo(() => bankGrowthProfile(totalOvertime), [totalOvertime]);
   const diligence = bankDiligencePercentile(todayOvertime);
+  const growthHistory = useMemo(
+    () => bankGrowthHistoryContext(bank.days, todayKey, todayOvertime),
+    [bank.days, todayKey, todayOvertime],
+  );
+  const goalProgress = useMemo(
+    () => bankGoalProgress(todayEarned, bank.settings.customGoals),
+    [todayEarned, bank.settings.customGoals],
+  );
   const compLeaveDays = (totalOvertime / 3600 / Math.max(1, bank.settings.dayHours)).toFixed(2);
 
-  const theme: ThemeMode = bank.settings.theme ?? 'deep';
-  const themeClasses =
-    theme === 'cream'
-      ? {
-          root: 'bg-[#f8f5ef] text-[#292524]',
-          card: 'bg-white border-[#e7e0d4]',
-          sub: 'text-[#78716c]',
-          input: 'bg-[#faf7f2] border-[#d6cfc2] text-[#292524]',
-          accent: 'text-amber-700',
-          btn: 'bg-[#f1ebe0] hover:bg-[#e5dccb] text-[#292524]',
-        }
-      : theme === 'glass'
-        ? {
-            root: 'bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 text-slate-100',
-            card: 'bg-white/10 border-white/15 backdrop-blur',
-            sub: 'text-slate-300',
-            input: 'bg-slate-900/60 border-white/20 text-slate-100',
-            accent: 'text-sky-300',
-            btn: 'bg-white/10 hover:bg-white/20 text-slate-100',
-          }
-        : {
-            root: 'bg-[#0b1120] text-slate-100',
-            card: 'bg-[#131d33] border-slate-700/60',
-            sub: 'text-slate-400',
-            input: 'bg-[#0b1120] border-slate-700 text-slate-100',
-            accent: 'text-amber-400',
-            btn: 'bg-slate-800 hover:bg-slate-700 text-slate-100',
-          };
+  // Celebrate newly unlocked milestone goals
+  useEffect(() => {
+    const count = goalProgress.unlocked.length;
+    const prev = seenGoalsRef.current;
+    if (!prev || prev.day !== todayKey) {
+      seenGoalsRef.current = { day: todayKey, count };
+      return;
+    }
+    if (count > prev.count && tracking) {
+      const newlyUnlocked = goalProgress.unlocked[count - 1];
+      const msg = `${newlyUnlocked.name}（¥${newlyUnlocked.value}），已赚到！`;
+      setGoalCelebration(msg);
+      showToast(msg);
+      celebrateBubbleRef.current = { text: msg, until: Date.now() + 6500 };
+      window.setTimeout(() => {
+        setGoalCelebration(curr => (curr === msg ? '' : curr));
+      }, 6500);
+    }
+    seenGoalsRef.current = { day: todayKey, count };
+  }, [goalProgress.unlocked, todayKey, tracking, showToast]);
 
-  const updateSettings = (patch: Partial<BankSettings>) => {
-    setBank(prev => {
-      const next: WorkBank = {
-        ...prev,
-        settings: { ...prev.settings, ...patch },
-      };
-      dirtyRef.current = true;
-      void persistNow(next);
+  const theme: ThemeMode = bank.settings.theme ?? 'deep';
+  const themeClasses = getThemeTokens(theme);
+  const themeAlpha = bankThemeAlpha(bank.settings)[theme];
+
+  const handleToggleTracking = () => {
+    if (isLocked && bankLockMode(bank.settings) !== 'off') {
+      showToast('Windows 处于锁屏状态，解锁后再开始记录');
+      return;
+    }
+    setTracking(prev => {
+      const next = !prev;
+      if (next) setSignedOff(false);
       return next;
     });
-    if (typeof patch.petOnTop === 'boolean') {
-      void invoke('set_pet_always_on_top', { onTop: patch.petOnTop });
-    }
-    if (typeof patch.alwaysOnTop === 'boolean') {
-      void invoke('set_main_always_on_top', { onTop: patch.alwaysOnTop });
-    }
-    if (patch.maskMode) {
-      setMaskMode(patch.maskMode);
-    }
+  };
+
+  const handleSignOff = () => {
+    setTracking(false);
+    setSignedOff(true);
+    setReceiptOpen(true);
+    celebrateBubbleRef.current = {
+      text: '今日已收工签章，辛苦啦！',
+      until: Date.now() + 6000,
+    };
+    void persistNow(bankRef.current);
   };
 
   const addManualNote = () => {
@@ -334,8 +601,12 @@ export const MainPanel: React.FC = () => {
       const existing = prev.days[todayKey] ?? {
         activeSeconds: 0,
         ...(bankSnapshotForDate(prev.settings, todayKey) ?? {
+          calculationMode: prev.settings.calculationMode,
           dayHours: prev.settings.dayHours,
-          hourlyRate: prev.settings.salary / Math.max(1, prev.settings.monthHours),
+          hourlyRate:
+            prev.settings.calculationMode === 'days'
+              ? 0
+              : prev.settings.salary / Math.max(1, prev.settings.monthHours),
         }),
         manualOnly: true,
       };
@@ -360,70 +631,218 @@ export const MainPanel: React.FC = () => {
     showToast('已记入手动备注（不虚增活跃工时与金额）');
   };
 
-  const handleExportCsv = async () => {
-    const saved = await invoke<string | null>('export_text_file', {
-      defaultName: `工时银行_${todayKey}.csv`,
-      filterName: 'CSV 表格',
-      extension: 'csv',
-      content: bankToCsv(bank.days),
+  const removeManualNote = (noteId: string | undefined, idx: number) => {
+    setBank(prev => {
+      const existing = prev.days[todayKey];
+      if (!existing?.manualEntries) return prev;
+      const entries = existing.manualEntries.filter((e, i) =>
+        noteId ? e.id !== noteId : i !== idx,
+      );
+      const next: WorkBank = {
+        ...prev,
+        days: { ...prev.days, [todayKey]: { ...existing, manualEntries: entries } },
+      };
+      dirtyRef.current = true;
+      void persistNow(next);
+      return next;
     });
-    if (saved) showToast(`已导出 CSV：${saved}`);
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      const saved = await invoke<string | null>('export_text_file', {
+        defaultName: `工时银行_${todayKey}.csv`,
+        filterName: 'CSV 表格',
+        extension: 'csv',
+        content: bankToCsv(bank.days),
+      });
+      if (saved) showToast(`已导出 CSV：${saved}`);
+    } catch (err) {
+      showToast(`导出 CSV 失败：${String(err)}`);
+    }
   };
 
   const handleExportJson = async () => {
-    const saved = await invoke<string | null>('export_text_file', {
-      defaultName: `workbank_backup_${todayKey}.json`,
-      filterName: 'JSON 账本备份',
-      extension: 'json',
-      content: JSON.stringify(bank, null, 2),
-    });
-    if (saved) showToast(`已导出 JSON：${saved}`);
+    try {
+      const saved = await invoke<string | null>('export_text_file', {
+        defaultName: `workbank_backup_${todayKey}.json`,
+        filterName: 'JSON 账本备份',
+        extension: 'json',
+        content: JSON.stringify(bank, null, 2),
+      });
+      if (saved) showToast(`已导出 JSON：${saved}`);
+    } catch (err) {
+      showToast(`导出 JSON 失败：${String(err)}`);
+    }
   };
 
-  const historyKeys = Object.keys(bank.days).sort().reverse().slice(0, 60);
+  const handleToggleAutoLaunch = async (enabled: boolean) => {
+    try {
+      const actual = await invoke<boolean>('set_auto_launch', { enabled });
+      setAutoLaunch(actual);
+      updateSettings({ autoLaunch: actual });
+      showToast(actual ? '已开启开机自启' : '已关闭开机自启');
+    } catch (err) {
+      showToast(`开机自启设置失败：${String(err)}`);
+    }
+  };
+
+  const handleImportCustomPetImage = async () => {
+    try {
+      const dataUrl = await invoke<string | null>('import_custom_pet_image');
+      if (dataUrl) {
+        setCustomPetImage(dataUrl);
+        updateSettings({ petSkin: 'custom' });
+        showToast('已导入自定义桌宠图片并应用');
+      }
+    } catch (err) {
+      showToast(`导入图片失败：${String(err)}`);
+    }
+  };
+
+  const handleClearCustomPetImage = async () => {
+    try {
+      await invoke('clear_custom_pet_image');
+      setCustomPetImage(null);
+      if (bank.settings.petSkin === 'custom') {
+        updateSettings({ petSkin: 'default' });
+      }
+      showToast('已清除自定义桌宠图片');
+    } catch (err) {
+      showToast(`清除图片失败：${String(err)}`);
+    }
+  };
+
+  const activeSkin = bank.settings.petSkin ?? 'default';
+  const headerAvatarSrc =
+    activeSkin === 'custom' && customPetImage
+      ? customPetImage
+      : `${PET_SKINS[activeSkin]?.basePath || '/assets'}/whale-face.png`;
+
+  const statusText =
+    isLocked && bankLockMode(bank.settings) !== 'off'
+      ? 'Windows 锁屏暂停'
+      : !tracking
+        ? signedOff
+          ? '今日已收工'
+          : '已暂停计时'
+        : isActive
+          ? '键鼠活跃计时中'
+          : '短暂空闲（不计入）';
+
+  const statusPill =
+    isLocked && bankLockMode(bank.settings) !== 'off'
+      ? { label: '锁屏暂停', cls: 'bg-rose-500/20 text-rose-400' }
+      : !tracking
+        ? { label: signedOff ? '已收工' : '已暂停', cls: 'bg-slate-500/20 text-slate-400' }
+        : isActive
+          ? { label: '活跃中', cls: 'bg-emerald-500/20 text-emerald-400' }
+          : { label: '空闲待机', cls: 'bg-amber-500/20 text-amber-400' };
+
+  const etaNextGoalText = useMemo(() => {
+    if (!goalProgress.nextGoal || todayDay.hourlyRate <= 0) return '';
+    const mins = Math.max(
+      1,
+      Math.ceil((goalProgress.remainingToNext / todayDay.hourlyRate) * 60),
+    );
+    return mins >= 60 ? `${Math.floor(mins / 60)}小时${mins % 60}分` : `${mins}分钟`;
+  }, [goalProgress.nextGoal, goalProgress.remainingToNext, todayDay.hourlyRate]);
 
   return (
-    <div className={`flex flex-col h-full ${themeClasses.root}`}>
-      {/* Header */}
-      <header className="px-4 pt-3 pb-2 flex items-center justify-between border-b border-slate-700/40">
-        <div className="flex items-center gap-2.5">
-          <img
-            src={`${PET_SKINS[bank.settings.petSkin ?? 'default'].basePath}/whale-face.png`}
-            alt="logo"
-            className="w-8 h-8 rounded-lg object-contain bg-sky-500/15 p-0.5"
-            onError={e => {
-              (e.currentTarget as HTMLImageElement).src = '/assets/whale-face.png';
-            }}
-          />
-          <div>
-            <h1 className="text-sm font-bold leading-tight">上班鼓励器 · 工时银行</h1>
-            <p className={`text-[11px] ${themeClasses.sub}`}>
-              {todayKey} · {tracking ? (isActive ? '键鼠活跃计时中' : '短暂空闲（不计入）') : '已暂停计时'}
-            </p>
+    <div
+      className={`flex flex-col h-full transition-colors ${themeClasses.root}`}
+      style={{ opacity: Math.max(0.6, Math.min(1, themeAlpha / 100)) }}
+    >
+      {/* Top Header Bar */}
+      <header className={`px-3.5 pt-3 pb-2 space-y-2 border-b ${themeClasses.border}`}>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src={headerAvatarSrc}
+              alt="logo"
+              className="w-8 h-8 rounded-lg object-contain bg-sky-500/15 p-0.5 shrink-0"
+              onError={e => {
+                (e.currentTarget as HTMLImageElement).src = '/assets/whale-face.png';
+              }}
+            />
+            <div className="min-w-0">
+              <h1 className="text-sm font-bold leading-tight truncate">上班鼓励器 · 工时银行</h1>
+              <p className={`text-[11px] truncate ${themeClasses.sub}`}>
+                {todayKey} · {statusText}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              title="切换隐私遮罩（全遮 / 尾数 / 明文）"
+              onClick={() => setMaskMode(prev => bankNextMaskMode(prev))}
+              className={`px-2 py-1.5 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer ${themeClasses.btn}`}
+            >
+              {maskMode === 'none' ? <Eye size={13} /> : <EyeOff size={13} />}
+              <span>{maskMode === 'full' ? '全遮' : maskMode === 'partial' ? '尾数' : '明文'}</span>
+            </button>
+            <button
+              type="button"
+              title={tracking ? '暂停采样' : '开始采样'}
+              onClick={handleToggleTracking}
+              className={`p-1.5 rounded-lg cursor-pointer ${
+                tracking
+                  ? 'bg-emerald-600/85 hover:bg-emerald-500 text-white'
+                  : 'bg-amber-600/85 hover:bg-amber-500 text-white'
+              }`}
+            >
+              {tracking ? <Pause size={14} /> : <Play size={14} />}
+            </button>
+            <button
+              type="button"
+              title={bank.settings.alwaysOnTop ? '取消置顶窗口' : '置顶窗口'}
+              onClick={() => updateSettings({ alwaysOnTop: !bank.settings.alwaysOnTop })}
+              className={`p-1.5 rounded-lg cursor-pointer ${
+                bank.settings.alwaysOnTop
+                  ? 'bg-sky-600 text-white'
+                  : themeClasses.btn
+              }`}
+            >
+              <Pin size={14} />
+            </button>
+            <button
+              type="button"
+              title="收起到桌面小鲸"
+              onClick={() => void invoke('hide_main_window').catch(() => {})}
+              className={`p-1.5 rounded-lg cursor-pointer ${themeClasses.btn}`}
+            >
+              <Minimize2 size={14} />
+            </button>
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            title="切换隐私遮罩（完全/尾数/明文）"
-            onClick={() => setMaskMode(prev => bankNextMaskMode(prev))}
-            className={`p-1.5 rounded-lg text-xs flex items-center gap-1 cursor-pointer ${themeClasses.btn}`}
-          >
-            {maskMode === 'none' ? <Eye size={14} /> : <EyeOff size={14} />}
-            <span>{maskMode === 'full' ? '全遮' : maskMode === 'partial' ? '尾数' : '明文'}</span>
-          </button>
-          <button
-            title={tracking ? '暂停采样' : '继续采样'}
-            onClick={() => setTracking(t => !t)}
-            className={`p-1.5 rounded-lg cursor-pointer ${themeClasses.btn}`}
-          >
-            {tracking ? <Pause size={14} /> : <Play size={14} />}
-          </button>
+
+        {/* Theme Quick-Switcher Strip */}
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className={`inline-flex rounded-lg p-0.5 ${themeClasses.subtleBg}`}>
+            {(['deep', 'cream', 'glass'] as const).map(t => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => updateSettings({ theme: t })}
+                className={`px-2 py-0.5 rounded-md cursor-pointer transition ${
+                  theme === t ? 'bg-sky-600 text-white font-semibold' : themeClasses.sub
+                }`}
+              >
+                {THEME_LABELS[t]}
+              </button>
+            ))}
+          </div>
+          <span className={`tabular-nums ${themeClasses.sub}`}>
+            {formatEndCountdown(bank.settings.endTime, tracking)}
+          </span>
         </div>
       </header>
 
       {/* Fatal storage protection banner */}
       {fatalError && (
-        <div className="mx-4 mt-3 p-3 rounded-xl bg-red-900/40 border border-red-500/60 text-xs text-red-200">
+        <div className="mx-3.5 mt-2.5 p-3 rounded-xl bg-red-900/40 border border-red-500/60 text-xs text-red-200">
           <strong>数据保护已触发：</strong>
           {fatalError}
         </div>
@@ -431,37 +850,79 @@ export const MainPanel: React.FC = () => {
 
       {/* Rest reminder banner */}
       {restAlert && (
-        <div className="mx-4 mt-3 p-2.5 rounded-xl bg-emerald-900/40 border border-emerald-500/50 text-xs flex items-center justify-between text-emerald-100">
-          <span>已连续专注 {bank.settings.restReminderMinutes} 分钟，起来喝口水、远眺 2 分钟吧！</span>
+        <div className="mx-3.5 mt-2.5 p-2.5 rounded-xl bg-emerald-900/40 border border-emerald-500/50 text-xs flex items-center justify-between gap-2 text-emerald-100">
+          <span>
+            已连续专注 {bank.settings.restReminderMinutes} 分钟，起来喝口水、远眺 2 分钟吧！
+          </span>
           <button
+            type="button"
             onClick={() => setRestAlert(false)}
-            className="px-2 py-1 rounded bg-emerald-600/60 hover:bg-emerald-600 text-white cursor-pointer"
+            className="px-2 py-1 rounded bg-emerald-600/70 hover:bg-emerald-600 text-white cursor-pointer shrink-0"
           >
             知道了
           </button>
         </div>
       )}
 
-      {/* Main Content */}
-      <main className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+      {/* Goal unlock celebration banner */}
+      {goalCelebration && (
+        <div className="mx-3.5 mt-2.5 p-2.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-xs flex items-center justify-between gap-2 text-amber-200">
+          <span className="flex items-center gap-1.5 font-medium">
+            <Trophy size={14} className="text-amber-300 shrink-0" />
+            {goalCelebration}
+          </span>
+          <button
+            type="button"
+            onClick={() => setGoalCelebration('')}
+            className="text-[11px] opacity-80 hover:opacity-100 cursor-pointer"
+          >
+            关闭
+          </button>
+        </div>
+      )}
+
+      {/* Main Scroll Area */}
+      <main className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
         {tab === 'today' && (
           <>
-            <section className={`rounded-2xl border p-4 ${themeClasses.card}`}>
-              <div className="flex items-center justify-between">
-                <span className={`text-xs ${themeClasses.sub}`}>今日参考金额（不含加班虚算）</span>
-                <span
-                  className={`text-[11px] px-2 py-0.5 rounded-full ${
-                    isActive && tracking
-                      ? 'bg-emerald-500/20 text-emerald-400'
-                      : 'bg-slate-500/20 text-slate-400'
-                  }`}
+            {/* Unconfigured Days Mode Alert */}
+            {todayDay.unconfigured && (
+              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs flex items-center justify-between gap-2">
+                <span>当前为计薪日模式，本月（{monthKey}）尚未配置计薪天数。</span>
+                <button
+                  type="button"
+                  onClick={() => setTab('settings')}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white shrink-0 cursor-pointer"
                 >
-                  {isActive && tracking ? '● 活跃中' : '○ 待机'}
+                  去设置
+                </button>
+              </div>
+            )}
+
+            {/* Hero Earnings Card */}
+            <section className={`rounded-2xl border p-4 ${themeClasses.card}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-xs ${themeClasses.sub}`}>
+                  {bankIsRestDay(todayDay)
+                    ? '今日休息日（活跃时间仅计入加班与成长）'
+                    : '今日参考金额（点击切换隐私遮罩）'}
+                </span>
+                <span
+                  className={`text-[11px] px-2 py-0.5 rounded-full flex items-center gap-1 ${statusPill.cls}`}
+                >
+                  {isLocked && bankLockMode(bank.settings) !== 'off' && <Lock size={10} />}
+                  {statusPill.label}
                 </span>
               </div>
-              <div className={`text-3xl font-bold tracking-tight mt-1 tabular-nums ${themeClasses.accent}`}>
+
+              <button
+                type="button"
+                onClick={() => setMaskMode(prev => bankNextMaskMode(prev))}
+                title="点击切换隐私遮罩"
+                className={`block text-left text-3xl font-bold tracking-tight mt-1 tabular-nums cursor-pointer ${themeClasses.accent}`}
+              >
                 {bankFormatMoney(todayEarned, 4, maskMode)}
-              </div>
+              </button>
 
               <div className="mt-3">
                 <div className="flex justify-between text-xs mb-1">
@@ -470,7 +931,7 @@ export const MainPanel: React.FC = () => {
                   </span>
                   <span className="font-medium tabular-nums">{todayPct.toFixed(1)}%</span>
                 </div>
-                <div className="h-2 rounded-full bg-slate-700/40 overflow-hidden">
+                <div className="h-2 rounded-full bg-slate-500/25 overflow-hidden">
                   <div
                     className="h-full rounded-full bg-gradient-to-r from-sky-500 to-amber-400 transition-all duration-300"
                     style={{ width: `${todayPct}%` }}
@@ -478,25 +939,110 @@ export const MainPanel: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2 mt-4">
-                <div className="rounded-xl bg-black/15 p-2.5">
+              <div className="grid grid-cols-3 gap-2 mt-3.5">
+                <div className={`rounded-xl p-2.5 ${themeClasses.subtleBg}`}>
                   <div className={`text-[11px] ${themeClasses.sub}`}>今日加班</div>
                   <div className="text-sm font-semibold tabular-nums mt-0.5">
                     {bankFormatDuration(todayOvertime)}
                   </div>
                 </div>
-                <div className="rounded-xl bg-black/15 p-2.5">
+                <div className={`rounded-xl p-2.5 ${themeClasses.subtleBg}`}>
                   <div className={`text-[11px] ${themeClasses.sub}`}>本月累计参考</div>
-                  <div className="text-sm font-semibold tabular-nums mt-0.5">
+                  <div className="text-sm font-semibold tabular-nums mt-0.5 truncate">
                     {bankFormatMoney(monthTotals.amount, 2, maskMode)}
                   </div>
                 </div>
-                <div className="rounded-xl bg-black/15 p-2.5">
+                <div className={`rounded-xl p-2.5 ${themeClasses.subtleBg}`}>
                   <div className={`text-[11px] ${themeClasses.sub}`}>成长等级</div>
-                  <div className="text-sm font-semibold mt-0.5">
+                  <div className="text-sm font-semibold mt-0.5 truncate">
                     Lv.{growth.level} {growth.title}
                   </div>
                 </div>
+              </div>
+
+              <div className="mt-3.5 flex items-center justify-between gap-2">
+                <span className={`text-[11px] ${themeClasses.sub}`}>
+                  {bank.settings.calculationMode === 'days' ? '按计薪日模式' : '按月工时模式'}
+                  {bankMaskTimeout(bank.settings) > 0 && maskMode === 'none'
+                    ? ` · ${bankMaskTimeout(bank.settings)}s后自动重遮`
+                    : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleSignOff}
+                  className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Stamp size={13} /> 今日收工 · 签章
+                </button>
+              </div>
+            </section>
+
+            {/* Milestone Goals Progress Card */}
+            <section className={`rounded-2xl border p-3.5 space-y-2.5 ${themeClasses.card}`}>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold flex items-center gap-1.5">
+                  <Target size={14} className="text-amber-400" />
+                  今日里程碑进度
+                  {goalProgress.isCustom && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-normal">
+                      自定义
+                    </span>
+                  )}
+                </h2>
+                <span className={`text-[11px] tabular-nums ${themeClasses.sub}`}>
+                  已解锁 {goalProgress.unlocked.length}/{goalProgress.goals.length}
+                </span>
+              </div>
+
+              {goalProgress.nextGoal ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span>
+                      下一目标：<strong>{goalProgress.nextGoal.name}</strong>
+                      <span className={`ml-1 font-mono ${themeClasses.sub}`}>
+                        (¥{goalProgress.nextGoal.value})
+                      </span>
+                    </span>
+                    <span className="tabular-nums font-medium">
+                      {goalProgress.percentToNext.toFixed(0)}%
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-slate-500/25 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-400 transition-all duration-300"
+                      style={{ width: `${goalProgress.percentToNext}%` }}
+                    />
+                  </div>
+                  <div className={`text-[11px] ${themeClasses.sub}`}>
+                    还差 {bankFormatMoney(goalProgress.remainingToNext, 2, maskMode)}
+                    {etaNextGoalText ? `（约 ${etaNextGoalText}）` : ''}
+                  </div>
+                </div>
+              ) : (
+                <div className="text-xs text-emerald-400 font-medium flex items-center gap-1.5">
+                  <Trophy size={14} /> 今日全部里程碑目标均已达成！
+                </div>
+              )}
+
+              {/* Goal Chips */}
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                {goalProgress.goals.map(g => {
+                  const done = todayEarned >= g.value - 1e-6;
+                  return (
+                    <span
+                      key={`${g.name}-${g.value}`}
+                      className={`px-2 py-0.5 rounded-full text-[10px] flex items-center gap-1 border ${
+                        done
+                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300 font-medium'
+                          : `${themeClasses.subtleBg} ${themeClasses.border} ${themeClasses.sub}`
+                      }`}
+                    >
+                      {done && <CheckCircle2 size={10} />}
+                      <span>{g.name}</span>
+                      <span className="font-mono opacity-80">¥{g.value}</span>
+                    </span>
+                  );
+                })}
               </div>
             </section>
 
@@ -524,8 +1070,9 @@ export const MainPanel: React.FC = () => {
                   placeholder="如：现场盘点 / 客户访谈"
                 />
                 <button
+                  type="button"
                   onClick={addManualNote}
-                  className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs flex items-center gap-1 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs flex items-center gap-1 cursor-pointer shrink-0"
                 >
                   <Plus size={13} /> 记一笔
                 </button>
@@ -535,13 +1082,23 @@ export const MainPanel: React.FC = () => {
                   {todayDay.manualEntries!.map((item, idx) => (
                     <li
                       key={item.id ?? idx}
-                      className={`text-xs flex justify-between px-2 py-1 rounded bg-black/10 ${themeClasses.sub}`}
+                      className={`text-xs flex items-center justify-between gap-2 px-2 py-1 rounded ${themeClasses.subtleBg} ${themeClasses.sub}`}
                     >
-                      <span>
+                      <span className="truncate">
                         {item.time ? `[${item.time}] ` : ''}
                         {item.note}
                       </span>
-                      <span>{item.minutes} 分钟</span>
+                      <span className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono">{item.minutes} 分钟</span>
+                        <button
+                          type="button"
+                          onClick={() => removeManualNote(item.id, idx)}
+                          className="text-rose-400/80 hover:text-rose-400 cursor-pointer"
+                          title="删除备注"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </span>
                     </li>
                   ))}
                 </ul>
@@ -555,264 +1112,167 @@ export const MainPanel: React.FC = () => {
         )}
 
         {tab === 'growth' && (
-          <section className={`rounded-2xl border p-4 space-y-4 ${themeClasses.card}`}>
-            <div className="flex items-center justify-between">
+          <div className="space-y-3">
+            <section className={`rounded-2xl border p-4 space-y-4 ${themeClasses.card}`}>
+              <div className="flex items-center justify-between">
+                <div>
+                  <div className="text-xs text-amber-400 font-semibold flex items-center gap-1">
+                    <Sparkles size={13} /> 工时成长档案
+                  </div>
+                  <div className="text-2xl font-bold mt-0.5">
+                    Lv.{growth.level} · {growth.title}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className={`text-xs ${themeClasses.sub}`}>总成长经验</div>
+                  <div className="text-lg font-bold tabular-nums">
+                    {growth.totalExp.toFixed(1)} EXP
+                  </div>
+                </div>
+              </div>
+
               <div>
-                <div className="text-xs text-amber-400 font-semibold flex items-center gap-1">
-                  <Sparkles size={13} /> 工时成长档案
+                <div className="flex justify-between text-xs mb-1">
+                  <span className={themeClasses.sub}>
+                    距下一级 Lv.{growth.nextLevel}（{growth.nextTitle}）还差{' '}
+                    {growth.remainingExp.toFixed(1)} EXP
+                  </span>
+                  <span className="tabular-nums">{growth.percent.toFixed(1)}%</span>
                 </div>
-                <div className="text-2xl font-bold mt-0.5">
-                  Lv.{growth.level} · {growth.title}
-                </div>
-              </div>
-              <div className="text-right">
-                <div className={`text-xs ${themeClasses.sub}`}>总成长经验</div>
-                <div className="text-lg font-bold tabular-nums">{growth.totalExp.toFixed(1)} EXP</div>
-              </div>
-            </div>
-            <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span className={themeClasses.sub}>
-                  距下一级 Lv.{growth.nextLevel}（{growth.nextTitle}）还差 {growth.remainingExp.toFixed(1)} EXP
-                </span>
-                <span>{growth.percent.toFixed(1)}%</span>
-              </div>
-              <div className="h-2.5 rounded-full bg-slate-700/40 overflow-hidden">
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-amber-500 to-rose-500"
-                  style={{ width: `${growth.percent}%` }}
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-xl bg-black/15 p-3">
-                <div className={`text-xs ${themeClasses.sub}`}>累计加班时长</div>
-                <div className="text-lg font-bold tabular-nums mt-0.5">
-                  {(totalOvertime / 3600).toFixed(2)} 小时
-                </div>
-                <div className={`text-[11px] mt-0.5 ${themeClasses.sub}`}>折合参考调休 {compLeaveDays} 天</div>
-              </div>
-              <div className="rounded-xl bg-black/15 p-3">
-                <div className={`text-xs ${themeClasses.sub}`}>今日勤奋分位</div>
-                <div className="text-lg font-bold tabular-nums mt-0.5">超过 {diligence}% 同行</div>
-                <div className={`text-[11px] mt-0.5 ${themeClasses.sub}`}>
-                  距下次护眼休息提醒 {Math.max(0, Math.round((bank.settings.restReminderMinutes || 0) * 60 - restSeconds))}s
+                <div className="h-2.5 rounded-full bg-slate-500/25 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-amber-500 to-rose-500 transition-all"
+                    style={{ width: `${growth.percent}%` }}
+                  />
                 </div>
               </div>
-            </div>
-          </section>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
+                  <div className={`text-xs ${themeClasses.sub}`}>累计加班时长</div>
+                  <div className="text-lg font-bold tabular-nums mt-0.5">
+                    {(totalOvertime / 3600).toFixed(2)} 小时
+                  </div>
+                  <div className={`text-[11px] mt-0.5 ${themeClasses.sub}`}>
+                    折合参考调休 {compLeaveDays} 天
+                  </div>
+                </div>
+                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
+                  <div className={`text-xs ${themeClasses.sub}`}>今日勤奋分位</div>
+                  <div className="text-lg font-bold tabular-nums mt-0.5">
+                    超过 {diligence}% 同行
+                  </div>
+                  <div className={`text-[11px] mt-0.5 ${themeClasses.sub}`}>
+                    {bankRestReminder(bank.settings) > 0
+                      ? `距下次护眼提醒 ${Math.max(
+                          0,
+                          Math.round(bankRestReminder(bank.settings) * 60 - restSeconds),
+                        )}s`
+                      : '护眼休息提醒未开启'}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Month Record / 30-Day Average Comparison Callouts */}
+            <section className={`rounded-2xl border p-4 space-y-2.5 ${themeClasses.card}`}>
+              <h3 className="text-xs font-semibold flex items-center gap-1.5">
+                <Trophy size={14} className="text-amber-400" /> 历史加班对比
+              </h3>
+
+              {growthHistory.beatsMonthRecord && (
+                <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-400/40 text-xs text-amber-200 font-medium">
+                  今日加班已刷新本月单日最高记录（原纪录{' '}
+                  {bankFormatDuration(growthHistory.monthBestPriorSeconds)}），记得早点收工休息！
+                </div>
+              )}
+              {growthHistory.beatsRecentAvg && (
+                <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/40 text-xs text-sky-200 font-medium">
+                  今日加班高于近 30 天加班日均值（
+                  {bankFormatDuration(growthHistory.avg30OvertimeSeconds)}），注意劳逸结合！
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
+                  <div className={themeClasses.sub}>本月此前单日最高加班</div>
+                  <div className="text-base font-bold tabular-nums mt-1">
+                    {growthHistory.hasPriorMonthOvertime
+                      ? bankFormatDuration(growthHistory.monthBestPriorSeconds)
+                      : '暂无记录'}
+                  </div>
+                </div>
+                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
+                  <div className={themeClasses.sub}>
+                    近 30 天加班日均（{growthHistory.avg30Days} 天）
+                  </div>
+                  <div className="text-base font-bold tabular-nums mt-1">
+                    {growthHistory.avg30Days > 0
+                      ? bankFormatDuration(growthHistory.avg30OvertimeSeconds)
+                      : '暂无记录'}
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
         )}
 
         {tab === 'history' && (
-          <section className={`rounded-2xl border p-4 space-y-3 ${themeClasses.card}`}>
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-sm font-semibold">{monthKey} 月度汇总</h2>
-                <p className={`text-xs ${themeClasses.sub}`}>
-                  记录 {monthTotals.days} 天 · 活跃 {(monthTotals.activeSeconds / 3600).toFixed(1)}h · 加班{' '}
-                  {(monthTotals.overtimeSeconds / 3600).toFixed(1)}h
-                </p>
-              </div>
-              <div className="flex gap-1.5">
-                <button
-                  onClick={handleExportCsv}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1 cursor-pointer ${themeClasses.btn}`}
-                >
-                  <Download size={13} /> CSV
-                </button>
-                <button
-                  onClick={handleExportJson}
-                  className={`px-2.5 py-1.5 rounded-lg text-xs flex items-center gap-1 cursor-pointer ${themeClasses.btn}`}
-                >
-                  <Download size={13} /> JSON
-                </button>
-              </div>
-            </div>
-
-            <div className="max-h-96 overflow-y-auto border border-slate-700/40 rounded-xl">
-              <table className="w-full text-xs">
-                <thead className="sticky top-0 bg-slate-900/90 text-slate-400">
-                  <tr>
-                    <th className="text-left px-3 py-2">日期</th>
-                    <th className="text-right px-2 py-2">活跃</th>
-                    <th className="text-right px-2 py-2">加班</th>
-                    <th className="text-right px-3 py-2">参考金额</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {historyKeys.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className={`text-center py-6 ${themeClasses.sub}`}>
-                        暂无历史记录
-                      </td>
-                    </tr>
-                  ) : (
-                    historyKeys.map(k => {
-                      const d = bank.days[k];
-                      return (
-                        <tr key={k} className="border-t border-slate-700/30">
-                          <td className="px-3 py-1.5 font-mono">{k}</td>
-                          <td className="px-2 py-1.5 text-right tabular-nums">
-                            {(d.activeSeconds / 3600).toFixed(2)}h
-                          </td>
-                          <td className="px-2 py-1.5 text-right tabular-nums">
-                            {(bankOvertime(d) / 3600).toFixed(2)}h
-                          </td>
-                          <td className="px-3 py-1.5 text-right tabular-nums">
-                            {bankFormatMoney(bankDayAmount(d), 2, maskMode)}
-                          </td>
-                        </tr>
-                      );
-                    })
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
+          <HistoryTab
+            days={bank.days}
+            todayKey={todayKey}
+            maskMode={maskMode}
+            themeClasses={themeClasses}
+            onExportCsv={() => void handleExportCsv()}
+            onExportJson={() => void handleExportJson()}
+          />
         )}
 
         {tab === 'settings' && (
-          <section className={`rounded-2xl border p-4 space-y-3 text-xs ${themeClasses.card}`}>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1">
-                <span className={themeClasses.sub}>月薪参考（元）</span>
-                <input
-                  type="number"
-                  value={bank.settings.salary}
-                  onChange={e => updateSettings({ salary: Math.max(1, Number(e.target.value) || 1) })}
-                  className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
-                />
-              </label>
-              <label className="space-y-1">
-                <span className={themeClasses.sub}>月计划工时（小时）</span>
-                <input
-                  type="number"
-                  value={bank.settings.monthHours}
-                  onChange={e => updateSettings({ monthHours: Math.max(1, Number(e.target.value) || 174) })}
-                  className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
-                />
-              </label>
-              <label className="space-y-1">
-                <span className={themeClasses.sub}>每日计划工时（小时）</span>
-                <input
-                  type="number"
-                  step="0.5"
-                  value={bank.settings.dayHours}
-                  onChange={e => updateSettings({ dayHours: Math.max(0.5, Number(e.target.value) || 8) })}
-                  className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
-                />
-              </label>
-              <label className="space-y-1">
-                <span className={themeClasses.sub}>护眼休息提醒</span>
-                <select
-                  value={bank.settings.restReminderMinutes ?? 0}
-                  onChange={e => updateSettings({ restReminderMinutes: Number(e.target.value) })}
-                  className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
-                >
-                  <option value={0}>关闭</option>
-                  <option value={45}>每 45 分钟</option>
-                  <option value={60}>每 60 分钟</option>
-                  <option value={90}>每 90 分钟</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 pt-1">
-              <label className="space-y-1">
-                <span className={themeClasses.sub}>界面主题</span>
-                <select
-                  value={theme}
-                  onChange={e => updateSettings({ theme: e.target.value as ThemeMode })}
-                  className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
-                >
-                  <option value="deep">深海暗色</option>
-                  <option value="cream">暖纸护眼</option>
-                  <option value="glass">星云通透</option>
-                </select>
-              </label>
-              <label className="space-y-1">
-                <span className={themeClasses.sub}>桌宠皮肤</span>
-                <select
-                  value={bank.settings.petSkin ?? 'default'}
-                  onChange={e => updateSettings({ petSkin: e.target.value as PetSkinId })}
-                  className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
-                >
-                  {Object.entries(PET_SKINS).map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            <div className="flex flex-wrap gap-3 pt-2">
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={petVisible}
-                  onChange={e => {
-                    setPetVisible(e.target.checked);
-                    void invoke('set_pet_visible', { visible: e.target.checked });
-                  }}
-                />
-                <span>显示桌面小鲸宠物</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={bank.settings.petOnTop !== false}
-                  onChange={e => updateSettings({ petOnTop: e.target.checked })}
-                />
-                <span>桌宠置顶</span>
-              </label>
-              <label className="flex items-center gap-1.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={bank.settings.miniInfo !== false}
-                  onChange={e => updateSettings({ miniInfo: e.target.checked })}
-                />
-                <span>桌宠底部显示金额条</span>
-              </label>
-            </div>
-
-            <div className="pt-2 border-t border-slate-700/40 flex items-center justify-between gap-2">
-              <span className={`truncate text-[11px] ${themeClasses.sub}`} title={ledgerPath}>
-                账本：{ledgerPath || '%LOCALAPPDATA%\\上班鼓励器\\workbank.json'}
-              </span>
-              <button
-                onClick={() => void invoke('open_data_dir')}
-                className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1 shrink-0 cursor-pointer ${themeClasses.btn}`}
-              >
-                <FolderOpen size={13} /> 打开目录
-              </button>
-            </div>
-          </section>
+          <SettingsTab
+            settings={bank.settings}
+            todayKey={todayKey}
+            themeClasses={themeClasses}
+            petVisible={petVisible}
+            autoLaunch={autoLaunch}
+            customPetImage={customPetImage}
+            ledgerPath={ledgerPath}
+            onUpdateSettings={updateSettings}
+            onTogglePetVisible={visible => {
+              setPetVisible(visible);
+              void invoke('set_pet_visible', { visible }).catch(() => {});
+            }}
+            onToggleAutoLaunch={enabled => void handleToggleAutoLaunch(enabled)}
+            onImportCustomPetImage={() => void handleImportCustomPetImage()}
+            onClearCustomPetImage={() => void handleClearCustomPetImage()}
+            onOpenDataDir={() => void invoke('open_data_dir').catch(() => {})}
+          />
         )}
       </main>
 
       {/* Toast */}
       {statusNotice && (
-        <div className="mx-4 mb-2 px-3 py-1.5 rounded-lg bg-sky-600/90 text-white text-xs text-center">
+        <div className="mx-3.5 mb-2 px-3 py-1.5 rounded-lg bg-sky-600/95 text-white text-xs text-center shadow">
           {statusNotice}
         </div>
       )}
 
       {/* Bottom Tab Bar */}
-      <nav className="grid grid-cols-4 border-t border-slate-700/40 bg-black/15">
+      <nav className={`grid grid-cols-4 border-t ${themeClasses.border} ${themeClasses.subtleBg}`}>
         {(
           [
             ['today', '今日', Activity],
             ['growth', '成长', Award],
-            ['history', '历史', Calendar],
+            ['history', '每天都算数', Calendar],
             ['settings', '设置', Settings],
           ] as const
         ).map(([id, label, Icon]) => (
           <button
             key={id}
+            type="button"
             onClick={() => setTab(id)}
             className={`py-2.5 flex flex-col items-center gap-0.5 text-[11px] cursor-pointer transition ${
-              tab === id ? themeClasses.accent + ' font-semibold' : themeClasses.sub
+              tab === id ? `${themeClasses.accent} font-semibold` : themeClasses.sub
             }`}
           >
             <Icon size={15} />
@@ -820,6 +1280,18 @@ export const MainPanel: React.FC = () => {
           </button>
         ))}
       </nav>
+
+      {/* Celebratory Daily Sign-Off Receipt Modal */}
+      <ReceiptModal
+        open={receiptOpen}
+        dateKey={todayKey}
+        day={todayDay}
+        monthAmount={monthTotals.amount}
+        maskMode={maskMode}
+        theme={theme}
+        storageWarning={Boolean(fatalError)}
+        onClose={() => setReceiptOpen(false)}
+      />
     </div>
   );
 };

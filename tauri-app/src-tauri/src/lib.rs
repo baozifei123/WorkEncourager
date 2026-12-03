@@ -16,6 +16,13 @@ pub struct InputSample {
     pub now_ms: u64,
     pub idle_ms: u64,
     pub last_input_ms: u64,
+    pub is_locked: bool,
+}
+
+#[derive(Serialize)]
+pub struct WindowPos {
+    pub x: i32,
+    pub y: i32,
 }
 
 #[derive(Serialize)]
@@ -24,6 +31,82 @@ pub struct LedgerReadResult {
     pub content: Option<String>,
     pub from_backup: bool,
     pub error: Option<String>,
+}
+
+#[cfg(target_os = "windows")]
+const AUTO_LAUNCH_REG_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(target_os = "windows")]
+const AUTO_LAUNCH_VALUE_NAME: &str = "WorkEncourager";
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((triple >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn detect_image_mime(bytes: &[u8], path: Option<&Path>) -> &'static str {
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return "image/png";
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return "image/jpeg";
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return "image/webp";
+    }
+    if let Some(ext) = path.and_then(|p| p.extension()).and_then(|e| e.to_str()) {
+        if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
+            return "image/jpeg";
+        }
+        if ext.eq_ignore_ascii_case("webp") {
+            return "image/webp";
+        }
+    }
+    "image/png"
+}
+
+fn custom_pet_image_path() -> PathBuf {
+    resolve_data_dir().join("custom-character.png")
+}
+
+#[cfg(target_os = "windows")]
+fn is_workstation_locked() -> bool {
+    unsafe {
+        use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop};
+        const DESKTOP_SWITCHDESKTOP: u32 = 0x0100;
+        let desk = OpenInputDesktop(0, 0, DESKTOP_SWITCHDESKTOP);
+        if desk.is_null() {
+            true
+        } else {
+            CloseDesktop(desk);
+            false
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_workstation_locked() -> bool {
+    false
 }
 
 fn resolve_data_dir() -> PathBuf {
@@ -105,10 +188,13 @@ fn get_last_input_sample() -> InputSample {
     #[cfg(not(target_os = "windows"))]
     let idle_ms: u64 = 0;
 
+    let is_locked = is_workstation_locked();
+
     InputSample {
         now_ms,
         idle_ms,
         last_input_ms: now_ms.saturating_sub(idle_ms),
+        is_locked,
     }
 }
 
@@ -266,6 +352,13 @@ fn show_main_window(app: AppHandle) {
 }
 
 #[tauri::command]
+fn hide_main_window(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+}
+
+#[tauri::command]
 fn set_pet_visible(app: AppHandle, visible: bool) {
     if let Some(win) = app.get_webview_window("pet") {
         if visible {
@@ -291,10 +384,208 @@ fn set_main_always_on_top(app: AppHandle, on_top: bool) {
 }
 
 #[tauri::command]
+fn get_pet_position(app: AppHandle) -> Option<WindowPos> {
+    let win = app.get_webview_window("pet")?;
+    let pos = win.outer_position().ok()?;
+    Some(WindowPos { x: pos.x, y: pos.y })
+}
+
+#[tauri::command]
 fn position_pet_window(app: AppHandle, x: i32, y: i32) {
     if let Some(win) = app.get_webview_window("pet") {
-        let _ = win.set_position(PhysicalPosition::new(x, y));
+        let (clamped_x, clamped_y) = if let Ok(Some(mon)) = win.primary_monitor() {
+            let area = mon.work_area();
+            let pet_size = win.outer_size().ok();
+            let pet_w = pet_size.map(|s| s.width as i32).unwrap_or(200);
+            let pet_h = pet_size.map(|s| s.height as i32).unwrap_or(235);
+            let min_x = area.position.x;
+            let min_y = area.position.y;
+            let max_x = (area.position.x + area.size.width as i32 - pet_w).max(min_x);
+            let max_y = (area.position.y + area.size.height as i32 - pet_h).max(min_y);
+            (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
+        } else {
+            (x, y)
+        };
+        let _ = win.set_position(PhysicalPosition::new(clamped_x, clamped_y));
     }
+}
+
+#[tauri::command]
+fn snap_main_near_pet(app: AppHandle) {
+    let (Some(main_win), Some(pet_win)) = (
+        app.get_webview_window("main"),
+        app.get_webview_window("pet"),
+    ) else {
+        return;
+    };
+
+    let (Ok(pet_pos), Ok(pet_size), Ok(main_size), Ok(Some(mon))) = (
+        pet_win.outer_position(),
+        pet_win.outer_size(),
+        main_win.outer_size(),
+        main_win.primary_monitor(),
+    ) else {
+        return;
+    };
+
+    let area = mon.work_area();
+    let work_left = area.position.x;
+    let work_top = area.position.y;
+    let work_right = work_left + area.size.width as i32;
+    let work_bottom = work_top + area.size.height as i32;
+
+    let gap = (12.0 * mon.scale_factor()).round() as i32;
+    let panel_w = main_size.width as i32;
+    let panel_h = main_size.height as i32;
+    let pet_w = pet_size.width as i32;
+    let pet_h = pet_size.height as i32;
+
+    let mut left = pet_pos.x - panel_w - gap;
+    let mut top = pet_pos.y + pet_h - panel_h;
+    if left < work_left {
+        let right = pet_pos.x + pet_w + gap;
+        left = if right + panel_w <= work_right {
+            right
+        } else {
+            work_left
+        };
+    }
+    if left + panel_w > work_right {
+        left = work_right - panel_w;
+    }
+    if left < work_left {
+        left = work_left;
+    }
+    if top + panel_h > work_bottom {
+        top = work_bottom - panel_h;
+    }
+    if top < work_top {
+        top = work_top;
+    }
+
+    let _ = main_win.set_position(PhysicalPosition::new(left, top));
+}
+
+#[tauri::command]
+fn get_auto_launch() -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        Command::new("reg.exe")
+            .args(["query", AUTO_LAUNCH_REG_KEY, "/v", AUTO_LAUNCH_VALUE_NAME])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map(|out| out.status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        false
+    }
+}
+
+#[tauri::command]
+fn set_auto_launch(enabled: bool) -> Result<bool, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        if enabled {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("无法获取当前程序路径: {e}"))?;
+            let value = format!("\"{}\"", exe.to_string_lossy());
+            let output = Command::new("reg.exe")
+                .args([
+                    "add",
+                    AUTO_LAUNCH_REG_KEY,
+                    "/v",
+                    AUTO_LAUNCH_VALUE_NAME,
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &value,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("设置开机自启失败: {e}"))?;
+            if output.status.success() {
+                Ok(true)
+            } else {
+                let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                Err(format!("写入注册表失败: {err}"))
+            }
+        } else {
+            if !get_auto_launch() {
+                return Ok(false);
+            }
+            let output = Command::new("reg.exe")
+                .args([
+                    "delete",
+                    AUTO_LAUNCH_REG_KEY,
+                    "/v",
+                    AUTO_LAUNCH_VALUE_NAME,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| format!("关闭开机自启失败: {e}"))?;
+            if output.status.success() {
+                Ok(false)
+            } else {
+                let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                Err(format!("删除注册表项失败: {err}"))
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enabled;
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+fn import_custom_pet_image(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("选择自定义桌宠图片")
+        .add_filter("图片文件", &["png", "jpg", "jpeg", "webp"])
+        .blocking_pick_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let src_path = file_path
+        .into_path()
+        .map_err(|e| format!("无效图片路径: {e}"))?;
+    let bytes = fs::read(&src_path).map_err(|e| format!("读取图片失败: {e}"))?;
+    let mime = detect_image_mime(&bytes, Some(&src_path));
+    let dest = custom_pet_image_path();
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败: {e}"))?;
+    }
+    fs::write(&dest, &bytes).map_err(|e| format!("保存自定义图片失败: {e}"))?;
+    Ok(Some(format!("data:{mime};base64,{}", encode_base64(&bytes))))
+}
+
+#[tauri::command]
+fn get_custom_pet_image() -> Option<String> {
+    let path = custom_pet_image_path();
+    let bytes = fs::read(&path).ok()?;
+    if bytes.is_empty() {
+        return None;
+    }
+    let mime = detect_image_mime(&bytes, Some(&path));
+    Some(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
+#[tauri::command]
+fn clear_custom_pet_image() -> Result<(), String> {
+    let path = custom_pet_image_path();
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| format!("删除自定义图片失败: {e}"))?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -404,12 +695,20 @@ pub fn run() {
             export_text_file,
             toggle_main_window,
             show_main_window,
+            hide_main_window,
             set_pet_visible,
             set_pet_always_on_top,
             set_main_always_on_top,
+            get_pet_position,
             position_pet_window,
+            snap_main_near_pet,
             broadcast_pet_snapshot,
             trigger_action_from_pet,
+            get_auto_launch,
+            set_auto_launch,
+            import_custom_pet_image,
+            get_custom_pet_image,
+            clear_custom_pet_image,
             quit_app
         ])
         .build(tauri::generate_context!())

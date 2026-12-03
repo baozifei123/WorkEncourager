@@ -3,7 +3,15 @@
 export type CalculationMode = 'hours' | 'days';
 export type MaskMode = 'full' | 'partial' | 'none';
 export type ThemeMode = 'deep' | 'cream' | 'glass';
-export type PetSkinId = 'default' | 'warm-assistant' | 'armored-whale';
+export type PetSkinId = 'default' | 'warm-assistant' | 'armored-whale' | 'custom';
+export type MiniMode = 'always' | 'hover' | 'hidden';
+export type LockMode = 'off' | 'manual' | 'auto';
+
+export interface ThemeAlpha {
+  deep: number;
+  cream: number;
+  glass: number;
+}
 
 export interface ManualEntry {
   id?: string;
@@ -37,16 +45,17 @@ export interface BankSettings {
   maskMode?: MaskMode;
   announce?: boolean;
   motion?: boolean;
-  miniMode?: string;
+  miniMode?: MiniMode;
   miniInfo?: boolean;
   autoStart?: boolean;
   autoLaunch?: boolean;
   startHidden?: boolean;
-  lockMode?: 'off' | 'manual' | 'auto';
+  lockMode?: LockMode;
   maskTimeoutSeconds?: number;
   restReminderMinutes?: number;
   customGoals?: string;
   theme?: ThemeMode;
+  themeAlpha?: ThemeAlpha;
   alwaysOnTop?: boolean;
   petOnTop?: boolean;
   petSkin?: PetSkinId;
@@ -60,11 +69,30 @@ export interface WorkBank {
   days: Record<string, DayRecord>;
 }
 
+export interface PeriodRange {
+  type: 'week' | 'month';
+  start: string;
+  end: string;
+}
+
 export interface PeriodTotals {
   amount: number;
   activeSeconds: number;
   overtimeSeconds: number;
   days: number;
+}
+
+export interface PeriodComparison {
+  current: PeriodTotals;
+  previous: PeriodTotals | null;
+  previousRange: PeriodRange | null;
+}
+
+export interface WeekdayAverage {
+  weekday: number; // 1=Mon..6=Sat, 0=Sun
+  activeSeconds: number;
+  days: number;
+  averageActiveSeconds: number;
 }
 
 export interface GrowthProfile {
@@ -82,11 +110,74 @@ export interface GrowthProfile {
   percent: number;
 }
 
+export interface GrowthHistoryContext {
+  monthBestPriorSeconds: number;
+  hasPriorMonthOvertime: boolean;
+  avg30OvertimeSeconds: number;
+  avg30Days: number;
+  beatsMonthRecord: boolean;
+  beatsRecentAvg: boolean;
+}
+
+export interface GoalItem {
+  name: string;
+  value: number;
+}
+
+export interface ParsedCustomGoals {
+  goals: GoalItem[];
+  mergedGoals: GoalItem[];
+  ignored: number;
+  count: number;
+  mergedCount: number;
+  active: boolean;
+}
+
+export interface GoalProgress {
+  goals: GoalItem[];
+  isCustom: boolean;
+  unlocked: GoalItem[];
+  nextGoal: GoalItem | null;
+  prevGoal: GoalItem | null;
+  percentToNext: number;
+  overallPercent: number;
+  remainingToNext: number;
+}
+
 export const PET_SKINS: Record<PetSkinId, { label: string; basePath: string }> = {
   default: { label: '默认小鲸', basePath: '/assets' },
   'warm-assistant': { label: '暖色伪装', basePath: '/assets/skins/warm-assistant' },
   'armored-whale': { label: '紫翼伪装', basePath: '/assets/skins/armored-whale' },
+  custom: { label: '自定义图片', basePath: '' },
 };
+
+export const THEME_DEFAULT_ALPHA: ThemeAlpha = {
+  deep: 100,
+  cream: 100,
+  glass: 82,
+};
+
+export const DEFAULT_GOALS: GoalItem[] = [
+  { name: '一杯冰美式', value: 19 },
+  { name: '一份正经午饭', value: 45 },
+  { name: '一杯手冲咖啡', value: 68 },
+  { name: '一顿火锅', value: 150 },
+  { name: '一天房租', value: 266.67 },
+  { name: '一张机票', value: 800 },
+];
+
+export const ENCOURAGEMENT_QUOTES: string[] = [
+  '每一次认真投入，都值得被看见。',
+  '小鲸在旁边陪着你，稳步推进就很棒。',
+  '喝口温水、放松肩膀，节奏由你掌控。',
+  '把大任务拆成一小步，做完就是胜利。',
+  '专注的每一分钟，都在悄悄变成底气。',
+  '别急着赶路，也记得照顾好自己。',
+  '今天也很可靠，小鲸为你鼓掌！',
+  '累了就远眺 20 秒，眼睛会感谢你的。',
+  '你已经比早上更靠近收工啦！',
+  '下班后的时间完全属于自己，先安心把当下做好。',
+];
 
 export const GROWTH_EXP_PER_HOUR = 100;
 export const GROWTH_LEVELS = [
@@ -125,9 +216,17 @@ export function defaultSettings(): BankSettings {
     maskMode: 'partial',
     announce: true,
     motion: true,
+    miniMode: 'always',
     miniInfo: true,
+    autoStart: true,
+    autoLaunch: false,
+    startHidden: false,
+    lockMode: 'off',
+    maskTimeoutSeconds: 0,
     restReminderMinutes: 45,
+    customGoals: '',
     theme: 'deep',
+    themeAlpha: { ...THEME_DEFAULT_ALPHA },
     alwaysOnTop: false,
     petOnTop: true,
     petSkin: 'default',
@@ -138,12 +237,67 @@ export function defaultBank(): WorkBank {
   return { version: 1, settings: defaultSettings(), days: {} };
 }
 
+export function clampAlpha(value: unknown, fallback: number): number {
+  if (value === null || typeof value === 'undefined' || value === '') return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  const rounded = Math.round(n);
+  return rounded < 60 ? 60 : rounded > 100 ? 100 : rounded;
+}
+
+export function bankThemeAlpha(settings?: Partial<BankSettings>): ThemeAlpha {
+  const stored = settings?.themeAlpha;
+  return {
+    deep: clampAlpha(stored?.deep, THEME_DEFAULT_ALPHA.deep),
+    cream: clampAlpha(stored?.cream, THEME_DEFAULT_ALPHA.cream),
+    glass: clampAlpha(stored?.glass, THEME_DEFAULT_ALPHA.glass),
+  };
+}
+
+export function bankMiniMode(settings?: Partial<BankSettings>): MiniMode {
+  const raw = settings?.miniMode as string | undefined;
+  if (raw === 'always' || raw === 'hover' || raw === 'hidden') return raw;
+  if (raw === 'off') return 'hidden';
+  if (settings && settings.miniInfo === false) return 'hidden';
+  return 'always';
+}
+
+export function bankNextMiniMode(mode: MiniMode): MiniMode {
+  return mode === 'always' ? 'hover' : mode === 'hover' ? 'hidden' : 'always';
+}
+
+export function bankLockMode(settings?: Partial<BankSettings>): LockMode {
+  return settings?.lockMode === 'manual' || settings?.lockMode === 'auto' ? settings.lockMode : 'off';
+}
+
+export function bankMaskTimeout(settings?: Partial<BankSettings>): number {
+  const v = Number(settings?.maskTimeoutSeconds);
+  return v === 30 || v === 60 ? v : 0;
+}
+
+export function bankRestReminder(settings?: Partial<BankSettings>): number {
+  const v = Number(settings?.restReminderMinutes);
+  return v === 45 || v === 60 || v === 90 ? v : 0;
+}
+
+export function bankAutoMaskTarget(settings?: Partial<BankSettings>): MaskMode {
+  const def = bankDefaultMaskMode(settings);
+  return def === 'none' ? 'partial' : def;
+}
+
 export function bankDayAmount(day: Pick<DayRecord, 'activeSeconds' | 'dayHours' | 'hourlyRate'>): number {
   return Math.min(day.activeSeconds / 3600, day.dayHours) * day.hourlyRate;
 }
 
 export function bankOvertime(day: Pick<DayRecord, 'activeSeconds' | 'dayHours'>): number {
   return Math.max(0, day.activeSeconds - day.dayHours * 3600);
+}
+
+export function bankManualMinutes(day?: Pick<DayRecord, 'manualEntries'> | null): number {
+  const entries = day?.manualEntries ?? [];
+  let total = 0;
+  for (const e of entries) total += Number(e.minutes) || 0;
+  return total;
 }
 
 export function bankDate(ms: number): string {
@@ -162,6 +316,99 @@ export function bankValidDate(value: string): boolean {
 
 export function bankValidMonth(value: string): boolean {
   return /^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(value);
+}
+
+export function bankHistoryDate(dateKey: string): Date | null {
+  if (!bankValidDate(dateKey)) return null;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+export function bankHistoryDateKey(date: Date): string {
+  const m = date.getMonth() + 1;
+  const d = date.getDate();
+  return `${date.getFullYear()}-${m < 10 ? '0' : ''}${m}-${d < 10 ? '0' : ''}${d}`;
+}
+
+export function bankWeekRange(dateKey: string): PeriodRange | null {
+  const date = bankHistoryDate(dateKey);
+  if (!date) return null;
+  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
+  const end = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 7);
+  return { type: 'week', start: bankHistoryDateKey(date), end: bankHistoryDateKey(end) };
+}
+
+export function bankMonthRange(monthKey: string): PeriodRange | null {
+  if (!bankValidMonth(monthKey)) return null;
+  const year = Number(monthKey.substring(0, 4));
+  const month = Number(monthKey.substring(5, 7));
+  const end = new Date(year, month, 1);
+  return { type: 'month', start: `${monthKey}-01`, end: bankHistoryDateKey(end) };
+}
+
+export function bankPreviousRange(range: PeriodRange | null): PeriodRange | null {
+  if (!range || !range.start) return null;
+  if (range.type === 'week') {
+    const date = bankHistoryDate(range.start);
+    if (!date) return null;
+    date.setDate(date.getDate() - 7);
+    return bankWeekRange(bankHistoryDateKey(date));
+  }
+  if (range.type === 'month') {
+    const parts = range.start.split('-');
+    const year = Number(parts[0]);
+    const month = Number(parts[1]);
+    const previous = new Date(year, month - 2, 1);
+    return bankMonthRange(bankHistoryDateKey(previous).substring(0, 7));
+  }
+  return null;
+}
+
+export function bankRecordedWorkDay(day?: DayRecord | null): boolean {
+  return !!day && (day.activeSeconds > 0 || (!day.manualOnly && (!day.manualEntries || !day.manualEntries.length)));
+}
+
+export function bankPeriodTotals(days: Record<string, DayRecord>, range: PeriodRange | null): PeriodTotals {
+  const result: PeriodTotals = { amount: 0, activeSeconds: 0, overtimeSeconds: 0, days: 0 };
+  if (!days || !range || !range.start || !range.end || range.start >= range.end) return result;
+  for (const [key, day] of Object.entries(days)) {
+    if (key < range.start || key >= range.end || !bankValidDate(key)) continue;
+    result.amount += bankDayAmount(day);
+    result.activeSeconds += day.activeSeconds;
+    result.overtimeSeconds += bankOvertime(day);
+    if (bankRecordedWorkDay(day)) result.days++;
+  }
+  return result;
+}
+
+export function bankPeriodComparison(days: Record<string, DayRecord>, range: PeriodRange | null): PeriodComparison {
+  const previousRange = bankPreviousRange(range);
+  return {
+    current: bankPeriodTotals(days, range),
+    previous: previousRange ? bankPeriodTotals(days, previousRange) : null,
+    previousRange,
+  };
+}
+
+export function bankWeekdayAverages(days: Record<string, DayRecord>, range: PeriodRange | null): WeekdayAverage[] {
+  const result: WeekdayAverage[] = [];
+  for (let i = 0; i < 7; i++) {
+    result.push({ weekday: (i + 1) % 7, activeSeconds: 0, days: 0, averageActiveSeconds: 0 });
+  }
+  if (!days || !range || !range.start || !range.end || range.start >= range.end) return result;
+  for (const [key, day] of Object.entries(days)) {
+    if (key < range.start || key >= range.end || !bankValidDate(key)) continue;
+    if (!bankRecordedWorkDay(day)) continue;
+    const date = bankHistoryDate(key);
+    if (!date) continue;
+    const idx = (date.getDay() + 6) % 7;
+    result[idx].activeSeconds += day.activeSeconds;
+    result[idx].days++;
+  }
+  for (const item of result) {
+    item.averageActiveSeconds = item.days ? item.activeSeconds / item.days : 0;
+  }
+  return result;
 }
 
 export function bankCalcMode(settings?: Partial<BankSettings>): CalculationMode {
@@ -264,7 +511,7 @@ export function bankMonth(days: Record<string, DayRecord>, month: string): Perio
     result.amount += bankDayAmount(day);
     result.activeSeconds += day.activeSeconds;
     result.overtimeSeconds += bankOvertime(day);
-    if (day.activeSeconds > 0 || (!day.manualOnly && (!day.manualEntries || !day.manualEntries.length))) {
+    if (bankRecordedWorkDay(day)) {
       result.days++;
     }
   }
@@ -357,6 +604,150 @@ export function bankDiligencePercentile(overtimeSeconds: number): number {
     }
   }
   return end[1];
+}
+
+export function bankGrowthHistoryContext(
+  days: Record<string, DayRecord>,
+  todayKey: string,
+  todayOvertimeSeconds: number,
+): GrowthHistoryContext {
+  const otToday = Math.max(0, Number(todayOvertimeSeconds) || 0);
+  const monthKey = typeof todayKey === 'string' && todayKey.length >= 7 ? todayKey.substring(0, 7) : '';
+  const todayObj = bankHistoryDate(todayKey);
+  let start30Key = '';
+  if (todayObj) {
+    const d30 = new Date(todayObj.getFullYear(), todayObj.getMonth(), todayObj.getDate() - 30);
+    start30Key = bankHistoryDateKey(d30);
+  }
+  let monthBestPriorSeconds = 0;
+  let hasPriorMonthOvertime = false;
+  let sum30 = 0;
+  let avg30Days = 0;
+
+  if (days && todayKey) {
+    for (const [key, entry] of Object.entries(days)) {
+      if (key === todayKey || key > todayKey || !bankValidDate(key)) continue;
+      if (!entry || typeof entry.activeSeconds !== 'number' || typeof entry.dayHours !== 'number') continue;
+      const ot = bankOvertime(entry);
+      if (ot <= 0) continue;
+      if (monthKey && key.substring(0, 7) === monthKey) {
+        hasPriorMonthOvertime = true;
+        if (ot > monthBestPriorSeconds) monthBestPriorSeconds = ot;
+      }
+      if (start30Key && key >= start30Key) {
+        sum30 += ot;
+        avg30Days++;
+      }
+    }
+  }
+
+  const avg30OvertimeSeconds = avg30Days > 0 ? sum30 / avg30Days : 0;
+  const beatsMonthRecord = hasPriorMonthOvertime && otToday >= 900 && otToday > monthBestPriorSeconds + 0.5;
+  const beatsRecentAvg = !beatsMonthRecord && avg30Days >= 2 && otToday >= 900 && otToday > avg30OvertimeSeconds + 0.5;
+
+  return {
+    monthBestPriorSeconds,
+    hasPriorMonthOvertime,
+    avg30OvertimeSeconds,
+    avg30Days,
+    beatsMonthRecord,
+    beatsRecentAvg,
+  };
+}
+
+function mergeCloseGoals(goals: GoalItem[]): GoalItem[] {
+  const sorted = goals.slice().sort((a, b) => a.value - b.value);
+  const merged: GoalItem[] = [];
+  for (const g of sorted) {
+    if (!merged.length || g.value - merged[merged.length - 1].value >= 2) {
+      merged.push(g);
+    }
+  }
+  return merged;
+}
+
+export function bankParseCustomGoals(text?: string): ParsedCustomGoals {
+  const lines = String(text || '').split(/\r\n|\r|\n/);
+  const goals: GoalItem[] = [];
+  const used = new Set<string>();
+  let ignored = 0;
+  let count = 0;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    count++;
+    const match = /^(.{1,12}?)[=＝]\s*([0-9]+(?:\.[0-9]+)?)$/.exec(line);
+    const name = match ? match[1].trim() : '';
+    const value = match ? Number(match[2]) : 0;
+    const key = String(Math.round(value * 100));
+    if (
+      !match ||
+      !name ||
+      name.length > 12 ||
+      !Number.isFinite(value) ||
+      value <= 0 ||
+      value > 100_000_000 ||
+      used.has(key) ||
+      goals.length >= 20
+    ) {
+      ignored++;
+      continue;
+    }
+    used.add(key);
+    goals.push({ name, value });
+  }
+
+  const mergedGoals = mergeCloseGoals(goals);
+  return {
+    goals,
+    mergedGoals,
+    ignored,
+    count,
+    mergedCount: goals.length - mergedGoals.length,
+    active: goals.length >= 3,
+  };
+}
+
+export function bankGoalProgress(amount: number, customGoalsText?: string): GoalProgress {
+  const safeAmount = Math.max(0, Number(amount) || 0);
+  const parsed = bankParseCustomGoals(customGoalsText);
+  const isCustom = parsed.active;
+  const goals = isCustom ? parsed.mergedGoals : DEFAULT_GOALS.slice().sort((a, b) => a.value - b.value);
+
+  const unlocked: GoalItem[] = [];
+  let nextGoal: GoalItem | null = null;
+  for (const g of goals) {
+    if (safeAmount >= g.value - 1e-6) {
+      unlocked.push(g);
+    } else if (!nextGoal) {
+      nextGoal = g;
+    }
+  }
+
+  const prevGoal = unlocked.length > 0 ? unlocked[unlocked.length - 1] : null;
+  let percentToNext = 100;
+  let remainingToNext = 0;
+  if (nextGoal) {
+    const floor = prevGoal ? prevGoal.value : 0;
+    const span = Math.max(0.01, nextGoal.value - floor);
+    percentToNext = Math.max(0, Math.min(100, ((safeAmount - floor) / span) * 100));
+    remainingToNext = Math.max(0, nextGoal.value - safeAmount);
+  }
+
+  const maxTarget = goals.length > 0 ? goals[goals.length - 1].value : 1;
+  const overallPercent = Math.max(0, Math.min(100, (safeAmount / Math.max(0.01, maxTarget)) * 100));
+
+  return {
+    goals,
+    isCustom,
+    unlocked,
+    nextGoal,
+    prevGoal,
+    percentToNext,
+    overallPercent,
+    remainingToNext,
+  };
 }
 
 export function bankToCsv(days: Record<string, DayRecord>): string {
