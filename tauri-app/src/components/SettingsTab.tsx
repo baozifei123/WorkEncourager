@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FolderOpen, ImagePlus, Plus, Trash2 } from 'lucide-react';
+import { FolderOpen, ImagePlus, Lock, Plus, Trash2 } from 'lucide-react';
 import {
   BankSettings,
   CalculationMode,
@@ -7,11 +7,16 @@ import {
   MaskMode,
   MiniMode,
   PET_SKINS,
+  PROGRESS_GLOWS,
   PetSkinId,
+  ProgressGlowId,
   ThemeMode,
+  TitleStyle,
   bankMiniMode,
   bankParseCustomGoals,
+  bankProgressGlow,
   bankThemeAlpha,
+  bankTitleStyle,
   bankValidDate,
   bankWeekHours,
 } from '../lib/bankCore';
@@ -25,6 +30,7 @@ interface SettingsTabProps {
   autoLaunch: boolean;
   customPetImage: string | null;
   ledgerPath: string;
+  unlockedGlows: Record<ProgressGlowId, { unlocked: boolean; requirement: string }>;
   onUpdateSettings: (patch: Partial<BankSettings>) => void;
   onTogglePetVisible: (visible: boolean) => void;
   onToggleAutoLaunch: (enabled: boolean) => void;
@@ -58,6 +64,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   autoLaunch,
   customPetImage,
   ledgerPath,
+  unlockedGlows,
   onUpdateSettings,
   onTogglePetVisible,
   onToggleAutoLaunch,
@@ -80,6 +87,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const paidDaysMap = settings.paidDaysByMonth ?? {};
   const dayOverrides = settings.dayOverrides ?? {};
   const miniMode = bankMiniMode(settings);
+  const titleStyle = bankTitleStyle(settings);
+  const progressGlow = bankProgressGlow(settings);
 
   const goalValidation = useMemo(
     () => bankParseCustomGoals(settings.customGoals),
@@ -511,6 +520,71 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             />
             <span>主面板置顶</span>
           </label>
+        </div>
+
+        {/* Career Title Style + Unlocked Progress Glow Selector */}
+        <div className={`pt-3 mt-1 border-t space-y-2.5 ${themeClasses.border}`}>
+          <div className="flex items-center justify-between gap-2">
+            <span className={themeClasses.sub}>等级称号风格</span>
+            <div className={`inline-flex rounded-lg p-0.5 text-[11px] ${themeClasses.subtleBg}`}>
+              {(
+                [
+                  ['growth', '专业成长风'],
+                  ['audit', '审计职场风'],
+                ] as [TitleStyle, string][]
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onUpdateSettings({ titleStyle: id })}
+                  className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                    titleStyle === id ? 'bg-sky-600 text-white font-semibold' : themeClasses.sub
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className={themeClasses.sub}>进度条专属光效（升级或提升月度段位解锁）</div>
+            <div className="grid grid-cols-2 gap-2">
+              {(Object.keys(PROGRESS_GLOWS) as ProgressGlowId[]).map(gid => {
+                const spec = PROGRESS_GLOWS[gid];
+                const state = unlockedGlows[gid] || { unlocked: gid === 'ocean', requirement: spec.requirement };
+                const active = progressGlow === gid;
+                return (
+                  <button
+                    key={gid}
+                    type="button"
+                    disabled={!state.unlocked}
+                    onClick={() => state.unlocked && onUpdateSettings({ progressGlow: gid })}
+                    title={state.unlocked ? `切换到「${spec.label}」` : `未解锁：${state.requirement}`}
+                    className={`rounded-xl border p-2 text-left transition ${
+                      active
+                        ? 'border-sky-400 bg-sky-500/15'
+                        : state.unlocked
+                          ? `${themeClasses.subtleBg} ${themeClasses.border} hover:border-sky-400/50 cursor-pointer`
+                          : `${themeClasses.subtleBg} ${themeClasses.border} opacity-55 cursor-not-allowed`
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-semibold text-[11px] flex items-center gap-1">
+                        {!state.unlocked && <Lock size={10} />}
+                        {spec.label}
+                      </span>
+                      {active && <span className="text-[10px] text-sky-300">使用中</span>}
+                    </div>
+                    <div className={`h-1.5 rounded-full mt-1.5 bg-gradient-to-r ${spec.swatchClass}`} />
+                    <div className={`text-[10px] mt-1 truncate ${themeClasses.sub}`}>
+                      {state.requirement}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </section>
 

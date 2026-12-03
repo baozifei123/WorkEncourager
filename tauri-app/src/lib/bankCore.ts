@@ -6,6 +6,16 @@ export type ThemeMode = 'deep' | 'cream' | 'glass';
 export type PetSkinId = 'default' | 'warm-assistant' | 'armored-whale' | 'custom';
 export type MiniMode = 'always' | 'hover' | 'hidden';
 export type LockMode = 'off' | 'manual' | 'auto';
+export type TitleStyle = 'growth' | 'audit';
+export type ProgressGlowId = 'ocean' | 'aurora' | 'nebula' | 'crimson';
+export type SeasonTierId =
+  | 'novice'
+  | 'bronze'
+  | 'silver'
+  | 'gold'
+  | 'platinum'
+  | 'diamond'
+  | 'king';
 
 export interface ThemeAlpha {
   deep: number;
@@ -61,6 +71,10 @@ export interface BankSettings {
   petSkin?: PetSkinId;
   petX?: number;
   petY?: number;
+  titleStyle?: TitleStyle;
+  progressGlow?: ProgressGlowId;
+  restAckCount?: number;
+  signOffCount?: number;
 }
 
 export interface WorkBank {
@@ -762,4 +776,464 @@ export function bankToCsv(days: Record<string, DayRecord>): string {
     return [date, activeH, d.dayHours, otH, d.hourlyRate.toFixed(2), amt, `"${notes.replace(/"/g, '""')}"`].join(',');
   });
   return [header.join(','), ...rows].join('\n');
+}
+
+/* ── 双轨成长体系：12 级生涯总等级（永久累计）+ 月度赛季段位 + 成就勋章 + 专属光效 ── */
+
+export const REGULAR_EXP_PER_HOUR = 25;
+export const OVERTIME_EXP_PER_HOUR = 100;
+export const CAREER_EXTRA_STEP_EXP = 12000;
+
+export interface CareerLevelSpec {
+  level: number;
+  exp: number;
+  growthTitle: string;
+  auditTitle: string;
+}
+
+export const CAREER_LEVELS: CareerLevelSpec[] = [
+  { level: 1, exp: 0, growthTitle: '萌芽', auditTitle: '盘点新秀' },
+  { level: 2, exp: 300, growthTitle: '积跬步', auditTitle: '抽凭能手' },
+  { level: 3, exp: 1000, growthTitle: '稳扎稳打', auditTitle: '函证猎人' },
+  { level: 4, exp: 2500, growthTitle: '渐入佳境', auditTitle: '底稿工匠' },
+  { level: 5, exp: 5000, growthTitle: '笃行者', auditTitle: '调账大师' },
+  { level: 6, exp: 9000, growthTitle: '精进者', auditTitle: '项目经理' },
+  { level: 7, exp: 15000, growthTitle: '破壁人', auditTitle: '质控守门人' },
+  { level: 8, exp: 24000, growthTitle: '复利大师', auditTitle: '签字注师' },
+  { level: 9, exp: 36000, growthTitle: '掌灯人', auditTitle: '授薪合伙人' },
+  { level: 10, exp: 52000, growthTitle: '勤奋标杆', auditTitle: '权益合伙人' },
+  { level: 11, exp: 72000, growthTitle: '定海针', auditTitle: '事务所支柱' },
+  { level: 12, exp: 100000, growthTitle: '传奇行者', auditTitle: '行业泰斗' },
+];
+
+export interface SeasonTierSpec {
+  id: SeasonTierId;
+  rank: number;
+  name: string;
+  minExp: number;
+  badgeClass: string;
+  barClass: string;
+}
+
+export const SEASON_TIERS: SeasonTierSpec[] = [
+  {
+    id: 'novice',
+    rank: 0,
+    name: '见习',
+    minExp: 0,
+    badgeClass: 'bg-slate-500/20 text-slate-300 border-slate-500/40',
+    barClass: 'from-slate-400 to-slate-300',
+  },
+  {
+    id: 'bronze',
+    rank: 1,
+    name: '青铜',
+    minExp: 1000,
+    badgeClass: 'bg-orange-800/30 text-orange-300 border-orange-500/40',
+    barClass: 'from-orange-600 to-amber-500',
+  },
+  {
+    id: 'silver',
+    rank: 2,
+    name: '白银',
+    minExp: 2500,
+    badgeClass: 'bg-slate-300/20 text-slate-200 border-slate-300/45',
+    barClass: 'from-slate-300 to-sky-200',
+  },
+  {
+    id: 'gold',
+    rank: 3,
+    name: '黄金',
+    minExp: 4500,
+    badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-400/50',
+    barClass: 'from-amber-400 to-yellow-300',
+  },
+  {
+    id: 'platinum',
+    rank: 4,
+    name: '铂金',
+    minExp: 7000,
+    badgeClass: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50',
+    barClass: 'from-cyan-400 to-teal-300',
+  },
+  {
+    id: 'diamond',
+    rank: 5,
+    name: '钻石',
+    minExp: 10000,
+    badgeClass: 'bg-indigo-500/25 text-indigo-200 border-indigo-400/55',
+    barClass: 'from-sky-400 via-indigo-400 to-purple-400',
+  },
+  {
+    id: 'king',
+    rank: 6,
+    name: '王者',
+    minExp: 14000,
+    badgeClass: 'bg-rose-500/25 text-rose-200 border-rose-400/60',
+    barClass: 'from-amber-400 via-rose-400 to-fuchsia-400',
+  },
+];
+
+export interface ProgressGlowSpec {
+  id: ProgressGlowId;
+  label: string;
+  requirement: string;
+  normalBarClass: string;
+  overtimeBarClass: string;
+  swatchClass: string;
+}
+
+export const PROGRESS_GLOWS: Record<ProgressGlowId, ProgressGlowSpec> = {
+  ocean: {
+    id: 'ocean',
+    label: '默认海蓝',
+    requirement: 'Lv.1 自带',
+    normalBarClass: 'bg-gradient-to-r from-sky-500 via-cyan-400 to-amber-400',
+    overtimeBarClass: 'bg-gradient-to-r from-amber-500 via-orange-400 to-rose-400',
+    swatchClass: 'from-sky-500 to-amber-400',
+  },
+  aurora: {
+    id: 'aurora',
+    label: '极光青翠',
+    requirement: '生涯 Lv.3 或任意月白银解锁',
+    normalBarClass: 'bg-gradient-to-r from-emerald-500 via-teal-400 to-cyan-300',
+    overtimeBarClass: 'bg-gradient-to-r from-teal-400 via-emerald-400 to-lime-300',
+    swatchClass: 'from-emerald-500 to-cyan-300',
+  },
+  nebula: {
+    id: 'nebula',
+    label: '星云紫韵',
+    requirement: '生涯 Lv.6 或任意月黄金解锁',
+    normalBarClass: 'bg-gradient-to-r from-indigo-500 via-violet-400 to-fuchsia-400',
+    overtimeBarClass: 'bg-gradient-to-r from-violet-500 via-fuchsia-400 to-pink-400',
+    swatchClass: 'from-indigo-500 to-fuchsia-400',
+  },
+  crimson: {
+    id: 'crimson',
+    label: '赤金荣耀',
+    requirement: '生涯 Lv.9 或任意月钻石解锁',
+    normalBarClass: 'bg-gradient-to-r from-amber-400 via-orange-500 to-rose-500',
+    overtimeBarClass: 'bg-gradient-to-r from-yellow-300 via-amber-400 to-rose-500',
+    swatchClass: 'from-amber-400 to-rose-500',
+  },
+};
+
+export interface DayExpBreakdown {
+  regularSeconds: number;
+  overtimeSeconds: number;
+  regularExp: number;
+  overtimeExp: number;
+  totalExp: number;
+}
+
+export function bankDayExp(day?: Pick<DayRecord, 'activeSeconds' | 'dayHours'> | null): DayExpBreakdown {
+  if (!day || typeof day.activeSeconds !== 'number' || typeof day.dayHours !== 'number') {
+    return { regularSeconds: 0, overtimeSeconds: 0, regularExp: 0, overtimeExp: 0, totalExp: 0 };
+  }
+  const active = Math.max(0, day.activeSeconds);
+  const planSec = Math.max(0, day.dayHours * 3600);
+  const regularSeconds = Math.min(active, planSec);
+  const overtimeSeconds = Math.max(0, active - planSec);
+  const regularExp = (regularSeconds * REGULAR_EXP_PER_HOUR) / 3600;
+  const overtimeExp = (overtimeSeconds * OVERTIME_EXP_PER_HOUR) / 3600;
+  return {
+    regularSeconds,
+    overtimeSeconds,
+    regularExp,
+    overtimeExp,
+    totalExp: regularExp + overtimeExp,
+  };
+}
+
+export interface CareerProfile {
+  level: number;
+  title: string;
+  nextLevel: number;
+  nextTitle: string;
+  style: TitleStyle;
+  totalExp: number;
+  regularExp: number;
+  overtimeExp: number;
+  currentFloorExp: number;
+  nextTargetExp: number;
+  inLevelExp: number;
+  spanExp: number;
+  remainingExp: number;
+  percent: number;
+}
+
+export function bankTitleStyle(settings?: Partial<BankSettings>): TitleStyle {
+  return settings?.titleStyle === 'audit' ? 'audit' : 'growth';
+}
+
+export function bankProgressGlow(settings?: Partial<BankSettings>): ProgressGlowId {
+  const v = settings?.progressGlow;
+  return v && Object.prototype.hasOwnProperty.call(PROGRESS_GLOWS, v) ? v : 'ocean';
+}
+
+export function bankCareerProfile(
+  days: Record<string, DayRecord>,
+  style: TitleStyle = 'growth',
+): CareerProfile {
+  let regularExp = 0;
+  let overtimeExp = 0;
+  for (const entry of Object.values(days || {})) {
+    const exp = bankDayExp(entry);
+    regularExp += exp.regularExp;
+    overtimeExp += exp.overtimeExp;
+  }
+  const totalExp = regularExp + overtimeExp;
+  const titleOf = (spec: CareerLevelSpec) => (style === 'audit' ? spec.auditTitle : spec.growthTitle);
+  const last = CAREER_LEVELS[CAREER_LEVELS.length - 1];
+
+  let level: number;
+  let title: string;
+  let nextTitle: string;
+  let floorExp: number;
+  let nextTargetExp: number;
+
+  if (totalExp >= last.exp) {
+    const extra = Math.floor((totalExp - last.exp) / CAREER_EXTRA_STEP_EXP);
+    level = last.level + extra;
+    title = titleOf(last);
+    nextTitle = titleOf(last);
+    floorExp = last.exp + extra * CAREER_EXTRA_STEP_EXP;
+    nextTargetExp = floorExp + CAREER_EXTRA_STEP_EXP;
+  } else {
+    let idx = 0;
+    for (let i = CAREER_LEVELS.length - 1; i >= 0; i--) {
+      if (totalExp >= CAREER_LEVELS[i].exp) {
+        idx = i;
+        break;
+      }
+    }
+    level = CAREER_LEVELS[idx].level;
+    title = titleOf(CAREER_LEVELS[idx]);
+    nextTitle = titleOf(CAREER_LEVELS[idx + 1]);
+    floorExp = CAREER_LEVELS[idx].exp;
+    nextTargetExp = CAREER_LEVELS[idx + 1].exp;
+  }
+
+  const spanExp = Math.max(1, nextTargetExp - floorExp);
+  const inLevelExp = Math.max(0, totalExp - floorExp);
+  return {
+    level,
+    title,
+    nextLevel: level + 1,
+    nextTitle,
+    style,
+    totalExp,
+    regularExp,
+    overtimeExp,
+    currentFloorExp: floorExp,
+    nextTargetExp,
+    inLevelExp,
+    spanExp,
+    remainingExp: Math.max(0, nextTargetExp - totalExp),
+    percent: Math.max(0, Math.min(100, (inLevelExp / spanExp) * 100)),
+  };
+}
+
+export interface SeasonProfile {
+  month: string;
+  tier: SeasonTierSpec;
+  nextTier: SeasonTierSpec | null;
+  monthExp: number;
+  regularExp: number;
+  overtimeExp: number;
+  days: number;
+  remainingExp: number;
+  percent: number;
+}
+
+export function bankSeasonProfile(days: Record<string, DayRecord>, monthKey: string): SeasonProfile {
+  let regularExp = 0;
+  let overtimeExp = 0;
+  let count = 0;
+  for (const [key, entry] of Object.entries(days || {})) {
+    if (key.substring(0, 7) !== monthKey) continue;
+    const exp = bankDayExp(entry);
+    regularExp += exp.regularExp;
+    overtimeExp += exp.overtimeExp;
+    if (bankRecordedWorkDay(entry)) count++;
+  }
+  const monthExp = regularExp + overtimeExp;
+  let idx = 0;
+  for (let i = SEASON_TIERS.length - 1; i >= 0; i--) {
+    if (monthExp >= SEASON_TIERS[i].minExp) {
+      idx = i;
+      break;
+    }
+  }
+  const tier = SEASON_TIERS[idx];
+  const nextTier = idx + 1 < SEASON_TIERS.length ? SEASON_TIERS[idx + 1] : null;
+  const remainingExp = nextTier ? Math.max(0, nextTier.minExp - monthExp) : 0;
+  const percent = nextTier
+    ? Math.max(0, Math.min(100, ((monthExp - tier.minExp) / Math.max(1, nextTier.minExp - tier.minExp)) * 100))
+    : 100;
+
+  return {
+    month: monthKey,
+    tier,
+    nextTier,
+    monthExp,
+    regularExp,
+    overtimeExp,
+    days: count,
+    remainingExp,
+    percent,
+  };
+}
+
+export function bankAllSeasons(days: Record<string, DayRecord>, currentMonthKey?: string): SeasonProfile[] {
+  const months = new Set<string>();
+  if (currentMonthKey && bankValidMonth(currentMonthKey)) months.add(currentMonthKey);
+  for (const key of Object.keys(days || {})) {
+    const m = key.substring(0, 7);
+    if (bankValidMonth(m)) months.add(m);
+  }
+  return Array.from(months)
+    .sort()
+    .reverse()
+    .map(m => bankSeasonProfile(days, m));
+}
+
+export function bankUnlockedGlows(
+  careerLevel: number,
+  seasons: SeasonProfile[],
+): Record<ProgressGlowId, { unlocked: boolean; requirement: string }> {
+  const maxRank = seasons.reduce((best, s) => Math.max(best, s.tier.rank), 0);
+  return {
+    ocean: { unlocked: true, requirement: PROGRESS_GLOWS.ocean.requirement },
+    aurora: {
+      unlocked: careerLevel >= 3 || maxRank >= 2,
+      requirement: PROGRESS_GLOWS.aurora.requirement,
+    },
+    nebula: {
+      unlocked: careerLevel >= 6 || maxRank >= 3,
+      requirement: PROGRESS_GLOWS.nebula.requirement,
+    },
+    crimson: {
+      unlocked: careerLevel >= 9 || maxRank >= 5,
+      requirement: PROGRESS_GLOWS.crimson.requirement,
+    },
+  };
+}
+
+export interface AchievementBadge {
+  id: string;
+  name: string;
+  description: string;
+  unlocked: boolean;
+  progressText: string;
+}
+
+export function bankMaxFullDayStreak(days: Record<string, DayRecord>): { maxStreak: number; fullDays: number } {
+  const fullDates = Object.entries(days || {})
+    .filter(([k, d]) => bankValidDate(k) && d.dayHours > 0 && d.activeSeconds >= d.dayHours * 3600 - 0.5)
+    .map(([k]) => k)
+    .sort();
+  if (fullDates.length === 0) return { maxStreak: 0, fullDays: 0 };
+
+  let maxStreak = 1;
+  let current = 1;
+  for (let i = 1; i < fullDates.length; i++) {
+    const prev = bankHistoryDate(fullDates[i - 1]);
+    const curr = bankHistoryDate(fullDates[i]);
+    if (prev && curr) {
+      const diffDays = Math.round((curr.getTime() - prev.getTime()) / 86_400_000);
+      if (diffDays === 1) {
+        current += 1;
+        if (current > maxStreak) maxStreak = current;
+      } else if (diffDays > 1) {
+        current = 1;
+      }
+    }
+  }
+  return { maxStreak, fullDays: fullDates.length };
+}
+
+export function bankAchievements(
+  days: Record<string, DayRecord>,
+  settings: Partial<BankSettings>,
+  career: CareerProfile,
+  seasons: SeasonProfile[],
+): AchievementBadge[] {
+  const { maxStreak, fullDays } = bankMaxFullDayStreak(days);
+  const maxTierRank = seasons.reduce((best, s) => Math.max(best, s.tier.rank), 0);
+  const restAck = Math.max(0, Number(settings.restAckCount) || 0);
+  const signOff = Math.max(0, Number(settings.signOffCount) || 0);
+
+  return [
+    {
+      id: 'first-full-day',
+      name: '首日满工时',
+      description: '完成首个满计划工时的工作日',
+      unlocked: fullDays >= 1,
+      progressText: `${Math.min(fullDays, 1)}/1 天`,
+    },
+    {
+      id: 'streak-3',
+      name: '三日连击',
+      description: '连续 3 天完成计划工时',
+      unlocked: maxStreak >= 3,
+      progressText: `最长 ${Math.min(maxStreak, 3)}/3 天`,
+    },
+    {
+      id: 'streak-5',
+      name: '全勤一周',
+      description: '连续 5 天完成计划工时',
+      unlocked: maxStreak >= 5,
+      progressText: `最长 ${Math.min(maxStreak, 5)}/5 天`,
+    },
+    {
+      id: 'streak-10',
+      name: '铁人十连',
+      description: '连续 10 天完成计划工时',
+      unlocked: maxStreak >= 10,
+      progressText: `最长 ${Math.min(maxStreak, 10)}/10 天`,
+    },
+    {
+      id: 'season-gold',
+      name: '月度黄金',
+      description: '单月赛季段位达到黄金（4,500 EXP）',
+      unlocked: maxTierRank >= 3,
+      progressText: maxTierRank >= 3 ? '已达成' : '未达成',
+    },
+    {
+      id: 'season-diamond',
+      name: '忙季钻石',
+      description: '单月赛季段位达到钻石（10,000 EXP）',
+      unlocked: maxTierRank >= 5,
+      progressText: maxTierRank >= 5 ? '已达成' : '未达成',
+    },
+    {
+      id: 'career-lv5',
+      name: '生涯五阶',
+      description: '生涯总等级达到 Lv.5',
+      unlocked: career.level >= 5,
+      progressText: `Lv.${career.level}/5`,
+    },
+    {
+      id: 'career-lv9',
+      name: '掌灯前辈',
+      description: '生涯总等级达到 Lv.9',
+      unlocked: career.level >= 9,
+      progressText: `Lv.${career.level}/9`,
+    },
+    {
+      id: 'eye-care',
+      name: '护眼标兵',
+      description: '按时响应护眼休息提醒满 3 次',
+      unlocked: restAck >= 3,
+      progressText: `${Math.min(restAck, 3)}/3 次`,
+    },
+    {
+      id: 'sign-off-pro',
+      name: '签章达人',
+      description: '完成「今日收工 · 签章」满 5 次',
+      unlocked: signOff >= 5,
+      progressText: `${Math.min(signOff, 5)}/5 次`,
+    },
+  ];
 }

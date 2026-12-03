@@ -7,7 +7,9 @@ import {
   MaskMode,
   MiniMode,
   PET_SKINS,
+  PROGRESS_GLOWS,
   PetSkinId,
+  ProgressGlowId,
   ThemeMode,
 } from '../lib/bankCore';
 
@@ -40,6 +42,8 @@ export interface PetSnapshot {
   levelProgress?: number;
   remainingExpText?: string;
   diligence?: number;
+  seasonTierName?: string;
+  progressGlow?: ProgressGlowId;
   milestoneSeq?: number;
   levelUpEvent?: { level: number; title: string; seq: number } | null;
 }
@@ -389,10 +393,11 @@ export const PetWindow: React.FC = () => {
     ? Math.max(4, Math.min(100, Math.round(snap.levelProgress ?? 0)))
     : Math.max(0, Math.min(100, Math.round(snap.progress ?? 0)));
 
+  const glowSpec = PROGRESS_GLOWS[snap.progressGlow ?? 'ocean'] || PROGRESS_GLOWS.ocean;
   const railGradient = isOvertime
-    ? 'bg-gradient-to-r from-amber-500/80 via-orange-400/85 to-rose-400/85'
+    ? glowSpec.overtimeBarClass
     : isRunningActive
-      ? 'bg-gradient-to-r from-sky-500/70 via-cyan-400/75 to-amber-400/75'
+      ? glowSpec.normalBarClass
       : 'bg-slate-500/50';
 
   return (
@@ -418,7 +423,7 @@ export const PetWindow: React.FC = () => {
                   <span className="tabular-nums">{snap.todayExpText || '+0.00 EXP'}</span>
                 </div>
                 <div className="text-slate-300 truncate">
-                  Lv.{snap.level ?? 1}→{snap.nextLevel ?? 2} 差 {snap.remainingExpText || '0 EXP'} · 超 {snap.diligence ?? 50}%
+                  Lv.{snap.level ?? 1} · {snap.seasonTierName ? `本月${snap.seasonTierName}` : `超${snap.diligence ?? 50}%`} · 差 {snap.remainingExpText || '0 EXP'}
                 </div>
               </>
             ) : (

@@ -26,20 +26,23 @@ import {
   DayRecord,
   MaskMode,
   PET_SKINS,
+  PROGRESS_GLOWS,
   PetSkinId,
   ThemeMode,
   WorkBank,
+  bankAchievements,
+  bankAllSeasons,
   bankAutoMaskTarget,
+  bankCareerProfile,
   bankDate,
   bankDayAmount,
+  bankDayExp,
   bankDefaultMaskMode,
   bankDiligencePercentile,
   bankFormatDuration,
   bankFormatMoney,
   bankGoalProgress,
-  bankGrowthExp,
   bankGrowthHistoryContext,
-  bankGrowthProfile,
   bankIsOvertimeMode,
   bankIsRestDay,
   bankLockMode,
@@ -49,15 +52,20 @@ import {
   bankNextMaskMode,
   bankNextMiniMode,
   bankOvertime,
+  bankProgressGlow,
   bankProgressPercent,
   bankRestReminder,
+  bankSeasonProfile,
   bankSnapshotForDate,
   bankThemeAlpha,
+  bankTitleStyle,
   bankToCsv,
   bankTotalOvertimeSeconds,
+  bankUnlockedGlows,
   defaultBank,
   defaultSettings,
 } from '../lib/bankCore';
+import { GrowthTab } from '../components/GrowthTab';
 import { HistoryTab } from '../components/HistoryTab';
 import { ReceiptModal } from '../components/ReceiptModal';
 import { SettingsTab } from '../components/SettingsTab';
@@ -168,15 +176,19 @@ export const MainPanel: React.FC = () => {
   const pushPetSnapshot = useCallback(
     (currentBank: WorkBank, activeNow: boolean, now: number) => {
       const todayKeyNow = bankDate(now);
+      const monthKeyNow = todayKeyNow.substring(0, 7);
       const day = currentBank.days[todayKeyNow];
       const earned = day ? bankDayAmount(day) : 0;
       const pct = bankProgressPercent(day);
       const overtimeSec = day ? bankOvertime(day) : 0;
       const overtimeMode = bankIsOvertimeMode(day, activeNow);
       const lockMode = bankLockMode(currentBank.settings);
-      const totalOt = bankTotalOvertimeSeconds(currentBank.days);
-      const growthNow = bankGrowthProfile(totalOt);
-      const todayExp = bankGrowthExp(overtimeSec);
+      const styleNow = bankTitleStyle(currentBank.settings);
+      const careerNow = bankCareerProfile(currentBank.days, styleNow);
+      const seasonNow = bankSeasonProfile(currentBank.days, monthKeyNow);
+      const todayExpInfo = bankDayExp(day);
+      const todayExp = todayExpInfo.totalExp;
+      const todayOtExp = todayExpInfo.overtimeExp;
       const diligenceNow = bankDiligencePercentile(overtimeSec);
       const goalNow = bankGoalProgress(earned, currentBank.settings.customGoals);
 
@@ -187,22 +199,22 @@ export const MainPanel: React.FC = () => {
         triggerBarSparkle();
       }
 
-      // Detect cumulative level-up while actively tracking
+      // Detect cumulative career level-up while actively tracking
       if (seenLevelRef.current === null) {
-        seenLevelRef.current = growthNow.level;
-      } else if (growthNow.level > seenLevelRef.current) {
-        seenLevelRef.current = growthNow.level;
+        seenLevelRef.current = careerNow.level;
+      } else if (careerNow.level > seenLevelRef.current) {
+        seenLevelRef.current = careerNow.level;
         if (trackingRef.current && activeNow) {
           const nextSeq = (levelUpEventRef.current?.seq ?? 0) + 1;
           levelUpEventRef.current = {
-            level: growthNow.level,
-            title: growthNow.title,
+            level: careerNow.level,
+            title: careerNow.title,
             seq: nextSeq,
           };
           triggerBarSparkle();
         }
       } else {
-        seenLevelRef.current = growthNow.level;
+        seenLevelRef.current = careerNow.level;
       }
 
       let pose = 'character';
@@ -251,14 +263,16 @@ export const MainPanel: React.FC = () => {
           countdownText: formatEndCountdown(currentBank.settings.endTime, trackingRef.current),
           nextGoalText,
           todayExpText: `+${todayExp.toFixed(2)} EXP`,
-          expWholeCount: Math.floor(todayExp),
-          level: growthNow.level,
-          levelTitle: growthNow.title,
-          nextLevel: growthNow.nextLevel,
-          nextLevelTitle: growthNow.nextTitle,
-          levelProgress: Math.round(growthNow.percent),
-          remainingExpText: `${growthNow.remainingExp.toFixed(1)} EXP`,
+          expWholeCount: Math.floor(todayOtExp),
+          level: careerNow.level,
+          levelTitle: careerNow.title,
+          nextLevel: careerNow.nextLevel,
+          nextLevelTitle: careerNow.nextTitle,
+          levelProgress: Math.round(careerNow.percent),
+          remainingExpText: `${careerNow.remainingExp.toFixed(1)} EXP`,
           diligence: diligenceNow,
+          seasonTierName: seasonNow.tier.name,
+          progressGlow: bankProgressGlow(currentBank.settings),
           milestoneSeq: milestoneSeqRef.current,
           levelUpEvent: levelUpEventRef.current,
         },
@@ -629,7 +643,21 @@ export const MainPanel: React.FC = () => {
   const monthKey = todayKey.substring(0, 7);
   const monthTotals = useMemo(() => bankMonth(bank.days, monthKey), [bank.days, monthKey]);
   const totalOvertime = useMemo(() => bankTotalOvertimeSeconds(bank.days), [bank.days]);
-  const growth = useMemo(() => bankGrowthProfile(totalOvertime), [totalOvertime]);
+  const titleStyle = bankTitleStyle(bank.settings);
+  const progressGlow = bankProgressGlow(bank.settings);
+  const glowSpec = PROGRESS_GLOWS[progressGlow] || PROGRESS_GLOWS.ocean;
+  const career = useMemo(() => bankCareerProfile(bank.days, titleStyle), [bank.days, titleStyle]);
+  const allSeasons = useMemo(() => bankAllSeasons(bank.days, monthKey), [bank.days, monthKey]);
+  const currentSeason = allSeasons.find(s => s.month === monthKey) ?? bankSeasonProfile(bank.days, monthKey);
+  const pastSeasons = useMemo(() => allSeasons.filter(s => s.month !== monthKey), [allSeasons, monthKey]);
+  const unlockedGlows = useMemo(
+    () => bankUnlockedGlows(career.level, allSeasons),
+    [career.level, allSeasons],
+  );
+  const achievements = useMemo(
+    () => bankAchievements(bank.days, bank.settings, career, allSeasons),
+    [bank.days, bank.settings, career, allSeasons],
+  );
   const diligence = bankDiligencePercentile(todayOvertime);
   const growthHistory = useMemo(
     () => bankGrowthHistoryContext(bank.days, todayKey, todayOvertime),
@@ -688,7 +716,7 @@ export const MainPanel: React.FC = () => {
       text: '今日已收工签章，辛苦啦！',
       until: Date.now() + 6000,
     };
-    void persistNow(bankRef.current);
+    updateSettings({ signOffCount: (bankRef.current.settings.signOffCount ?? 0) + 1 });
   };
 
   const addManualNote = () => {
@@ -848,7 +876,8 @@ export const MainPanel: React.FC = () => {
 
   const motionEnabled = bank.settings.motion !== false;
   const overtimeModeNow = bankIsOvertimeMode(todayDay, isActive && tracking);
-  const todayExpNow = bankGrowthExp(todayOvertime);
+  const todayExpBreakdown = bankDayExp(todayDay);
+  const todayExpNow = todayExpBreakdown.totalExp;
   const mainBarActive = tracking && isActive && !(isLocked && bankLockMode(bank.settings) !== 'off');
 
   return (
@@ -959,7 +988,10 @@ export const MainPanel: React.FC = () => {
           </span>
           <button
             type="button"
-            onClick={() => setRestAlert(false)}
+            onClick={() => {
+              setRestAlert(false);
+              updateSettings({ restAckCount: (bankRef.current.settings.restAckCount ?? 0) + 1 });
+            }}
             className="px-2 py-1 rounded bg-emerald-600/70 hover:bg-emerald-600 text-white cursor-pointer shrink-0"
           >
             知道了
@@ -1050,9 +1082,9 @@ export const MainPanel: React.FC = () => {
                   <div
                     className={`relative h-full rounded-full transition-all duration-500 ${
                       overtimeModeNow
-                        ? 'bg-gradient-to-r from-amber-500 via-orange-400 to-rose-400'
+                        ? glowSpec.overtimeBarClass
                         : mainBarActive
-                          ? 'bg-gradient-to-r from-sky-500 via-cyan-400 to-amber-400'
+                          ? glowSpec.normalBarClass
                           : 'bg-slate-500/70'
                     } ${motionEnabled && mainBarActive ? 'progress-shimmer' : ''} ${
                       motionEnabled && overtimeModeNow && mainBarActive
@@ -1073,29 +1105,29 @@ export const MainPanel: React.FC = () => {
                 <div className="mt-3 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
-                      <Sparkles size={13} /> 加班成长实况 · Lv.{growth.level} {growth.title}
+                      <Sparkles size={13} /> 加班成长实况 · Lv.{career.level} {career.title} · 本月{currentSeason.tier.name}
                     </span>
-                    <span className="text-xs font-bold text-amber-200 tabular-nums">
+                    <span className="text-xs font-bold text-amber-200 tabular-nums shrink-0">
                       今日 +{todayExpNow.toFixed(2)} EXP
                     </span>
                   </div>
                   <div>
                     <div className="flex justify-between text-[11px] mb-1">
                       <span className={themeClasses.sub}>
-                        距 Lv.{growth.nextLevel}（{growth.nextTitle}）还差 {growth.remainingExp.toFixed(1)} EXP
+                        距 Lv.{career.nextLevel}（{career.nextTitle}）还差 {career.remainingExp.toFixed(1)} EXP
                       </span>
                       <span className="text-amber-300 font-medium tabular-nums">
-                        {growth.percent.toFixed(1)}%
+                        {career.percent.toFixed(1)}%
                       </span>
                     </div>
                     <div className="relative h-2 rounded-full bg-amber-950/50 overflow-hidden">
                       <div
-                        className={`relative h-full rounded-full bg-gradient-to-r from-amber-500 via-orange-400 to-rose-400 transition-all duration-500 ${
+                        className={`relative h-full rounded-full transition-all duration-500 ${glowSpec.overtimeBarClass} ${
                           motionEnabled && mainBarActive
                             ? 'progress-shimmer progress-overtime-pulse'
                             : ''
                         }`}
-                        style={{ width: `${Math.max(3, growth.percent)}%` }}
+                        style={{ width: `${Math.max(3, career.percent)}%` }}
                       />
                     </div>
                   </div>
@@ -1121,15 +1153,15 @@ export const MainPanel: React.FC = () => {
                   </div>
                 </div>
                 <div className={`rounded-xl p-2.5 ${themeClasses.subtleBg}`}>
-                  <div className={`text-[11px] ${themeClasses.sub}`}>本月累计参考</div>
-                  <div className="text-sm font-semibold tabular-nums mt-0.5 truncate">
-                    {bankFormatMoney(monthTotals.amount, 2, maskMode)}
+                  <div className={`text-[11px] ${themeClasses.sub}`}>本月赛季</div>
+                  <div className="text-sm font-semibold mt-0.5 truncate">
+                    {currentSeason.tier.name} · {currentSeason.monthExp.toFixed(0)}
                   </div>
                 </div>
                 <div className={`rounded-xl p-2.5 ${themeClasses.subtleBg}`}>
-                  <div className={`text-[11px] ${themeClasses.sub}`}>成长等级</div>
+                  <div className={`text-[11px] ${themeClasses.sub}`}>生涯等级</div>
                   <div className="text-sm font-semibold mt-0.5 truncate">
-                    Lv.{growth.level} {growth.title}
+                    Lv.{career.level} {career.title}
                   </div>
                 </div>
               </div>
@@ -1286,109 +1318,22 @@ export const MainPanel: React.FC = () => {
         )}
 
         {tab === 'growth' && (
-          <div className="space-y-3">
-            <section className={`rounded-2xl border p-4 space-y-4 ${themeClasses.card}`}>
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-xs text-amber-400 font-semibold flex items-center gap-1">
-                    <Sparkles size={13} /> 工时成长档案
-                  </div>
-                  <div className="text-2xl font-bold mt-0.5">
-                    Lv.{growth.level} · {growth.title}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className={`text-xs ${themeClasses.sub}`}>总成长经验</div>
-                  <div className="text-lg font-bold tabular-nums">
-                    {growth.totalExp.toFixed(1)} EXP
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs mb-1">
-                  <span className={themeClasses.sub}>
-                    距下一级 Lv.{growth.nextLevel}（{growth.nextTitle}）还差{' '}
-                    {growth.remainingExp.toFixed(1)} EXP
-                  </span>
-                  <span className="tabular-nums">{growth.percent.toFixed(1)}%</span>
-                </div>
-                <div className="h-2.5 rounded-full bg-slate-500/25 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-amber-500 to-rose-500 transition-all"
-                    style={{ width: `${growth.percent}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
-                  <div className={`text-xs ${themeClasses.sub}`}>累计加班时长</div>
-                  <div className="text-lg font-bold tabular-nums mt-0.5">
-                    {(totalOvertime / 3600).toFixed(2)} 小时
-                  </div>
-                  <div className={`text-[11px] mt-0.5 ${themeClasses.sub}`}>
-                    折合参考调休 {compLeaveDays} 天
-                  </div>
-                </div>
-                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
-                  <div className={`text-xs ${themeClasses.sub}`}>今日勤奋分位</div>
-                  <div className="text-lg font-bold tabular-nums mt-0.5">
-                    超过 {diligence}% 同行
-                  </div>
-                  <div className={`text-[11px] mt-0.5 ${themeClasses.sub}`}>
-                    {bankRestReminder(bank.settings) > 0
-                      ? `距下次护眼提醒 ${Math.max(
-                          0,
-                          Math.round(bankRestReminder(bank.settings) * 60 - restSeconds),
-                        )}s`
-                      : '护眼休息提醒未开启'}
-                  </div>
-                </div>
-              </div>
-            </section>
-
-            {/* Month Record / 30-Day Average Comparison Callouts */}
-            <section className={`rounded-2xl border p-4 space-y-2.5 ${themeClasses.card}`}>
-              <h3 className="text-xs font-semibold flex items-center gap-1.5">
-                <Trophy size={14} className="text-amber-400" /> 历史加班对比
-              </h3>
-
-              {growthHistory.beatsMonthRecord && (
-                <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-400/40 text-xs text-amber-200 font-medium">
-                  今日加班已刷新本月单日最高记录（原纪录{' '}
-                  {bankFormatDuration(growthHistory.monthBestPriorSeconds)}），记得早点收工休息！
-                </div>
-              )}
-              {growthHistory.beatsRecentAvg && (
-                <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/40 text-xs text-sky-200 font-medium">
-                  今日加班高于近 30 天加班日均值（
-                  {bankFormatDuration(growthHistory.avg30OvertimeSeconds)}），注意劳逸结合！
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
-                  <div className={themeClasses.sub}>本月此前单日最高加班</div>
-                  <div className="text-base font-bold tabular-nums mt-1">
-                    {growthHistory.hasPriorMonthOvertime
-                      ? bankFormatDuration(growthHistory.monthBestPriorSeconds)
-                      : '暂无记录'}
-                  </div>
-                </div>
-                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
-                  <div className={themeClasses.sub}>
-                    近 30 天加班日均（{growthHistory.avg30Days} 天）
-                  </div>
-                  <div className="text-base font-bold tabular-nums mt-1">
-                    {growthHistory.avg30Days > 0
-                      ? bankFormatDuration(growthHistory.avg30OvertimeSeconds)
-                      : '暂无记录'}
-                  </div>
-                </div>
-              </div>
-            </section>
-          </div>
+          <GrowthTab
+            career={career}
+            currentSeason={currentSeason}
+            pastSeasons={pastSeasons}
+            achievements={achievements}
+            totalOvertimeSeconds={totalOvertime}
+            compLeaveDays={compLeaveDays}
+            diligence={diligence}
+            restReminderMinutes={bankRestReminder(bank.settings)}
+            restSeconds={restSeconds}
+            growthHistory={growthHistory}
+            titleStyle={titleStyle}
+            progressGlow={progressGlow}
+            onChangeTitleStyle={style => updateSettings({ titleStyle: style })}
+            themeClasses={themeClasses}
+          />
         )}
 
         {tab === 'history' && (
@@ -1411,6 +1356,7 @@ export const MainPanel: React.FC = () => {
             autoLaunch={autoLaunch}
             customPetImage={customPetImage}
             ledgerPath={ledgerPath}
+            unlockedGlows={unlockedGlows}
             onUpdateSettings={updateSettings}
             onTogglePetVisible={visible => {
               setPetVisible(visible);
