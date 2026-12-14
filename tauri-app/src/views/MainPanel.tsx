@@ -1219,10 +1219,10 @@ export const MainPanel: React.FC = () => {
   }, [formattedHeroMoney]);
 
   return (
-    <div className="w-full h-full p-1.5 bg-transparent">
+    <div className="w-full h-full bg-transparent">
       <div
         data-theme={theme}
-        className={`relative flex flex-col h-full rounded-[20px] border overflow-hidden transition-colors paper-grain ${
+        className={`relative flex flex-col h-full rounded-[18px] border overflow-hidden transition-colors paper-grain ${
           themeClasses.isLight ? 'paper-grain-light' : ''
         } ${themeClasses.root} ${themeClasses.shellBorder}`}
         style={getThemeBackgroundStyle(theme, themeAlpha)}

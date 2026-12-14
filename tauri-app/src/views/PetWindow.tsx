@@ -633,14 +633,14 @@ export const PetWindow: React.FC = () => {
 
   return (
     <div
-      className="relative w-full h-full flex flex-col items-center justify-end pb-1.5 select-none"
+      className="relative w-full h-full flex flex-col items-center justify-end pb-2.5 select-none"
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onContextMenu={handleOpenNativeContextMenu}
       title="摸头贴贴 · 轻拍听鼓励 · 连拍5次彩蛋 · 双击开面板 · 右键菜单"
     >
       {/* Top Overlay Area: Theme-Synced Interactive Reminder / Fortune Slip / Hover Card / Speech Bubble */}
-      <div className="w-full px-2 min-h-[46px] flex flex-col items-center justify-end mb-1.5">
+      <div className="w-full px-2.5 min-h-[46px] flex flex-col items-center justify-end mb-1.5">
         {activeReminder ? (
           <div
             className={`relative w-full max-w-[244px] px-3 py-2.5 rounded-2xl border text-[11px] leading-snug space-y-2 ${petTheme.hoverCard}`}
@@ -856,7 +856,7 @@ export const PetWindow: React.FC = () => {
             alt="工时小鲸"
             draggable={false}
             style={{ width: `${imgW}px`, height: `${imgH}px` }}
-            className={`object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.34)] ${
+            className={`object-contain drop-shadow-[0_3px_6px_rgba(0,0,0,0.16)] ${
               isCustomSkin ? 'rounded-2xl' : ''
             }`}
             onError={e => {

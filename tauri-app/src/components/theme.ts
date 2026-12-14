@@ -261,9 +261,9 @@ export function getThemeTokens(theme: ThemeMode): ThemeTokens {
     return {
       isLight: true,
       root: 'text-[#2c2620]',
-      shellBorder: 'border-[#d6c9b3] shadow-[0_12px_32px_rgba(62,48,32,0.22)]',
-      card: 'bg-[#fdfaf3]/95 border-[#e2d7c5] shadow-[0_1px_2px_rgba(74,57,38,0.06)]',
-      heroCard: 'bg-[#fffdf8]/98 border-[#d9cbb5] shadow-[0_4px_16px_rgba(74,57,38,0.08)]',
+      shellBorder: 'border-[#cbbca2] ring-1 ring-inset ring-white/75',
+      card: 'bg-[#fdfaf3]/95 border-[#e2d7c5] shadow-[0_1px_2px_rgba(74,57,38,0.05)]',
+      heroCard: 'bg-[#fffdf8]/98 border-[#d9cbb5] shadow-[0_2px_8px_rgba(74,57,38,0.06)]',
       sub: 'text-[#74685a]',
       muted: 'text-[#968979]',
       input:
@@ -312,9 +312,9 @@ export function getThemeTokens(theme: ThemeMode): ThemeTokens {
     return {
       isLight: false,
       root: 'text-[#f2f6fc]',
-      shellBorder: 'border-white/20 shadow-[0_14px_38px_rgba(2,6,23,0.44)]',
+      shellBorder: 'border-white/25 ring-1 ring-inset ring-white/[0.08]',
       card: 'bg-white/[0.08] border-white/[0.15] backdrop-blur-md',
-      heroCard: 'bg-white/[0.10] border-white/[0.20] backdrop-blur-md shadow-[0_6px_22px_rgba(2,6,23,0.22)]',
+      heroCard: 'bg-white/[0.10] border-white/[0.20] backdrop-blur-md shadow-[0_2px_8px_rgba(2,6,23,0.16)]',
       sub: 'text-[#b7c7de]',
       muted: 'text-[#8ea3c2]',
       input:
@@ -363,9 +363,9 @@ export function getThemeTokens(theme: ThemeMode): ThemeTokens {
   return {
     isLight: false,
     root: 'text-[#f2ece1]',
-    shellBorder: 'border-[#273a58] shadow-[0_14px_38px_rgba(3,8,20,0.52)]',
+    shellBorder: 'border-[#2c4264] ring-1 ring-inset ring-white/[0.06]',
     card: 'bg-[#142138]/95 border-[#253754]',
-    heroCard: 'bg-[#172640]/98 border-[#2d4366] shadow-[0_6px_22px_rgba(3,8,20,0.32)]',
+    heroCard: 'bg-[#172640]/98 border-[#2d4366] shadow-[0_2px_8px_rgba(3,8,20,0.22)]',
     sub: 'text-[#92a4be]',
     muted: 'text-[#6c7f9c]',
     input:
@@ -413,9 +413,9 @@ export function getThemeTokens(theme: ThemeMode): ThemeTokens {
 export function getPetThemeTokens(theme: ThemeMode): PetThemeTokens {
   if (theme === 'cream') {
     return {
-      pill: 'bg-[#fdfaf3]/95 border-[#d5c6ae] text-[#2c2620] shadow-[0_6px_18px_rgba(68,52,34,0.22)]',
+      pill: 'bg-[#fdfaf3]/96 border-[#d5c6ae] text-[#2c2620] shadow-[0_2px_6px_rgba(68,52,34,0.14)]',
       pillOvertime:
-        'bg-[#fdf6ea]/96 border-[#d69a4e] text-[#2c2620] shadow-[0_6px_18px_rgba(148,86,20,0.24)]',
+        'bg-[#fdf6ea]/96 border-[#d69a4e] text-[#2c2620] shadow-[0_2px_6px_rgba(148,86,20,0.16)]',
       pillHover: 'hover:bg-[#e9decb]/70 active:bg-[#dfd1ba]/80',
       divider: 'bg-[#d8cbb5]',
       moneyText: 'text-[#2c2620]',
@@ -426,32 +426,32 @@ export function getPetThemeTokens(theme: ThemeMode): PetThemeTokens {
       railOvertime: 'bg-gradient-to-r from-[#c97622] via-[#c75833] to-[#b5372b]',
       railIdle: 'bg-[#b5a896]',
       bubble:
-        'bg-[#fffdf8]/96 border-[#d8cab3] text-[#2c2620] shadow-[0_6px_18px_rgba(68,52,34,0.18)]',
+        'bg-[#fffdf8]/96 border-[#d8cab3] text-[#2c2620] shadow-[0_2px_6px_rgba(68,52,34,0.12)]',
       bubbleTail: 'bg-[#fffdf8] border-[#d8cab3]',
       bubbleLevelUp:
-        'bg-[#fbf0da]/98 border-[#d59944] text-[#7a3b0b] font-semibold shadow-[0_6px_18px_rgba(155,90,18,0.24)]',
+        'bg-[#fbf0da]/98 border-[#d59944] text-[#7a3b0b] font-semibold shadow-[0_2px_6px_rgba(155,90,18,0.16)]',
       bubbleLevelUpTail: 'bg-[#fbf0da] border-[#d59944]',
       hoverCard:
-        'bg-[#fffdf8]/96 border-[#d8cab3] text-[#2c2620] shadow-[0_8px_22px_rgba(68,52,34,0.22)]',
+        'bg-[#fffdf8]/96 border-[#d8cab3] text-[#2c2620] shadow-[0_2px_6px_rgba(68,52,34,0.14)]',
       hoverCardTail: 'bg-[#fffdf8] border-[#d8cab3]',
       hoverPrimary: 'text-[#2c5470]',
       hoverOvertime: 'text-[#a34c0e]',
       hoverSub: 'text-[#736759]',
-      menu: 'bg-[#fdfaf3]/98 border-[#d6c8b2] text-[#2c2620] shadow-[0_12px_28px_rgba(62,48,32,0.26)]',
+      menu: 'bg-[#fdfaf3]/98 border-[#d6c8b2] text-[#2c2620] shadow-[0_4px_12px_rgba(62,48,32,0.18)]',
       menuItemHover: 'hover:bg-[#efe6d6]',
       menuSub: 'text-[#877a6b]',
       menuAccent: 'text-[#2c5470]',
       menuDivider: 'border-[#e3d7c3]',
       expBadge:
-        'bg-[#fff8ec]/95 border-[#d99d49] text-[#9c460e] shadow-[0_4px_12px_rgba(155,90,18,0.22)]',
+        'bg-[#fff8ec]/95 border-[#d99d49] text-[#9c460e] shadow-[0_2px_5px_rgba(155,90,18,0.16)]',
     };
   }
 
   if (theme === 'glass') {
     return {
-      pill: 'bg-slate-900/72 border-white/25 text-[#f2f6fc] backdrop-blur-md shadow-[0_8px_22px_rgba(2,6,23,0.38)]',
+      pill: 'bg-slate-900/74 border-white/25 text-[#f2f6fc] backdrop-blur-md shadow-[0_2px_6px_rgba(2,6,23,0.22)]',
       pillOvertime:
-        'bg-slate-900/78 border-amber-300/55 text-[#f2f6fc] backdrop-blur-md shadow-[0_8px_22px_rgba(2,6,23,0.42)]',
+        'bg-slate-900/80 border-amber-300/55 text-[#f2f6fc] backdrop-blur-md shadow-[0_2px_6px_rgba(2,6,23,0.24)]',
       pillHover: 'hover:bg-white/12 active:bg-white/18',
       divider: 'bg-white/20',
       moneyText: 'text-[#f4f8ff]',
@@ -462,32 +462,32 @@ export function getPetThemeTokens(theme: ThemeMode): PetThemeTokens {
       railOvertime: 'bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400',
       railIdle: 'bg-slate-400/55',
       bubble:
-        'bg-slate-900/80 border-white/25 text-slate-100 backdrop-blur-md shadow-[0_8px_22px_rgba(2,6,23,0.36)]',
+        'bg-slate-900/82 border-white/25 text-slate-100 backdrop-blur-md shadow-[0_2px_6px_rgba(2,6,23,0.22)]',
       bubbleTail: 'bg-slate-900/90 border-white/25',
       bubbleLevelUp:
-        'bg-amber-950/88 border-amber-300/65 text-amber-100 font-semibold backdrop-blur-md shadow-[0_8px_22px_rgba(2,6,23,0.42)]',
+        'bg-amber-950/90 border-amber-300/65 text-amber-100 font-semibold backdrop-blur-md shadow-[0_2px_6px_rgba(2,6,23,0.24)]',
       bubbleLevelUpTail: 'bg-amber-950/92 border-amber-300/65',
       hoverCard:
-        'bg-slate-900/82 border-white/24 text-slate-100 backdrop-blur-md shadow-[0_10px_24px_rgba(2,6,23,0.4)]',
+        'bg-slate-900/84 border-white/24 text-slate-100 backdrop-blur-md shadow-[0_2px_6px_rgba(2,6,23,0.24)]',
       hoverCardTail: 'bg-slate-900/90 border-white/24',
       hoverPrimary: 'text-sky-300',
       hoverOvertime: 'text-amber-300',
       hoverSub: 'text-slate-300',
-      menu: 'bg-slate-900/88 border-white/22 text-slate-100 backdrop-blur-md shadow-[0_12px_28px_rgba(2,6,23,0.48)]',
+      menu: 'bg-slate-900/88 border-white/22 text-slate-100 backdrop-blur-md shadow-[0_4px_12px_rgba(2,6,23,0.28)]',
       menuItemHover: 'hover:bg-white/14',
       menuSub: 'text-slate-400',
       menuAccent: 'text-sky-300',
       menuDivider: 'border-white/15',
       expBadge:
-        'bg-amber-500/25 border-amber-300/60 text-amber-100 backdrop-blur-sm shadow-md',
+        'bg-amber-500/25 border-amber-300/60 text-amber-100 backdrop-blur-sm shadow-xs',
     };
   }
 
   // 'deep' — 深海存折
   return {
-    pill: 'bg-[#121e33]/95 border-[#2c4264] text-[#f2ece1] shadow-[0_8px_22px_rgba(3,8,20,0.46)]',
+    pill: 'bg-[#121e33]/96 border-[#2c4264] text-[#f2ece1] shadow-[0_2px_6px_rgba(3,8,20,0.28)]',
     pillOvertime:
-      'bg-[#172136]/96 border-[#eab665]/65 text-[#f2ece1] shadow-[0_8px_22px_rgba(3,8,20,0.5)]',
+      'bg-[#172136]/96 border-[#eab665]/65 text-[#f2ece1] shadow-[0_2px_6px_rgba(3,8,20,0.30)]',
     pillHover: 'hover:bg-white/10 active:bg-white/15',
     divider: 'bg-[#2c4264]',
     moneyText: 'text-[#f4eee3]',
@@ -498,23 +498,23 @@ export function getPetThemeTokens(theme: ThemeMode): PetThemeTokens {
     railOvertime: 'bg-gradient-to-r from-[#eab665] via-[#e48648] to-[#de5f53]',
     railIdle: 'bg-[#5c6f8a]',
     bubble:
-      'bg-[#142239]/96 border-[#314a6f] text-[#eef3fa] shadow-[0_8px_22px_rgba(3,8,20,0.44)]',
+      'bg-[#142239]/96 border-[#314a6f] text-[#eef3fa] shadow-[0_2px_6px_rgba(3,8,20,0.26)]',
     bubbleTail: 'bg-[#142239] border-[#314a6f]',
     bubbleLevelUp:
-      'bg-[#2b1f10]/96 border-[#eab665]/75 text-[#fce3b2] font-semibold shadow-[0_8px_22px_rgba(3,8,20,0.48)]',
+      'bg-[#2b1f10]/96 border-[#eab665]/75 text-[#fce3b2] font-semibold shadow-[0_2px_6px_rgba(3,8,20,0.28)]',
     bubbleLevelUpTail: 'bg-[#2b1f10] border-[#eab665]/75',
     hoverCard:
-      'bg-[#121e33]/96 border-[#2e4568] text-[#eef3fa] shadow-[0_10px_26px_rgba(3,8,20,0.48)]',
+      'bg-[#121e33]/96 border-[#2e4568] text-[#eef3fa] shadow-[0_2px_6px_rgba(3,8,20,0.28)]',
     hoverCardTail: 'bg-[#121e33] border-[#2e4568]',
     hoverPrimary: 'text-[#7cc4eb]',
     hoverOvertime: 'text-[#f2c678]',
     hoverSub: 'text-[#a4b6ce]',
-    menu: 'bg-[#121e33]/97 border-[#2d4466] text-[#f2ece1] shadow-[0_12px_30px_rgba(3,8,20,0.54)]',
+    menu: 'bg-[#121e33]/97 border-[#2d4466] text-[#f2ece1] shadow-[0_4px_12px_rgba(3,8,20,0.32)]',
     menuItemHover: 'hover:bg-[#1e3252]',
     menuSub: 'text-[#8498b5]',
     menuAccent: 'text-[#eab665]',
     menuDivider: 'border-[#253a5a]',
     expBadge:
-      'bg-[#261c0f]/92 border-[#eab665]/70 text-[#fbe0a8] shadow-[0_4px_14px_rgba(0,0,0,0.35)]',
+      'bg-[#261c0f]/92 border-[#eab665]/70 text-[#fbe0a8] shadow-[0_2px_5px_rgba(0,0,0,0.22)]',
   };
 }
