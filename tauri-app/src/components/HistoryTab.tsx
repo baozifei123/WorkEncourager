@@ -132,22 +132,26 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
     }
   };
 
-  // Calendar grid leading empty slots (Mon=0..Sun=6)
   const firstDateObj = bankHistoryDate(range.start);
   const leadingBlanks = firstDateObj ? (firstDateObj.getDay() + 6) % 7 : 0;
 
   const intensityClass = (sec: number) => {
-    if (sec <= 0) return 'bg-slate-500/15 border-slate-500/20';
+    if (sec <= 0) return themeClasses.heat0;
     const ratio = maxSeconds > 0 ? sec / maxSeconds : 0;
-    if (ratio >= 0.85) return 'bg-amber-400/90 border-amber-300 text-slate-950';
-    if (ratio >= 0.55) return 'bg-sky-400/80 border-sky-300 text-slate-950';
-    if (ratio >= 0.25) return 'bg-sky-500/45 border-sky-400/50';
-    return 'bg-sky-500/20 border-sky-500/30';
+    if (ratio >= 0.85) return themeClasses.heat4;
+    if (ratio >= 0.55) return themeClasses.heat3;
+    if (ratio >= 0.25) return themeClasses.heat2;
+    return themeClasses.heat1;
   };
 
   const activeDeltaHours =
     comparison.previous && comparison.previous.days > 0
       ? (totals.activeSeconds - comparison.previous.activeSeconds) / 3600
+      : null;
+
+  const overtimeDeltaHours =
+    comparison.previous && comparison.previous.days > 0
+      ? (totals.overtimeSeconds - comparison.previous.overtimeSeconds) / 3600
       : null;
 
   const hoveredRecord = hoveredDate ? days[hoveredDate] : null;
@@ -161,15 +165,19 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Header & Period Controls */}
-      <section className={`rounded-2xl border p-3.5 space-y-3 ${themeClasses.card}`}>
+      {/* Header & Period Ledger Summary */}
+      <section className={`rounded-2xl border p-3.5 space-y-3 ${themeClasses.heroCard}`}>
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-bold leading-tight">每天都算数</h2>
-            <p className={`text-[11px] ${themeClasses.sub}`}>{formatRangeLabel(range)}</p>
+            <div className={`font-ledger-mono text-[9px] tracking-[0.16em] uppercase ${themeClasses.muted}`}>
+              LEDGER ARCHIVE
+            </div>
+            <h2 className="font-ledger-serif text-[15px] font-bold leading-tight mt-0.5">
+              每天都算数 · <span className="font-sans text-xs font-medium">{formatRangeLabel(range)}</span>
+            </h2>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
             <div className={`inline-flex rounded-lg p-0.5 ${themeClasses.subtleBg}`}>
               {(['week', 'month'] as const).map(m => (
                 <button
@@ -180,20 +188,20 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                     setHoveredDate(null);
                   }}
                   className={`px-2 py-1 rounded-md text-[11px] cursor-pointer transition ${
-                    periodMode === m ? 'bg-sky-600 text-white font-semibold' : themeClasses.sub
+                    periodMode === m ? themeClasses.btnActive : themeClasses.sub
                   }`}
                 >
-                  {m === 'week' ? '按周' : '按月'}
+                  {m === 'week' ? '周' : '月'}
                 </button>
               ))}
             </div>
             <button
               type="button"
               onClick={() => shiftPeriod(-1)}
-              className={`p-1.5 rounded-lg cursor-pointer ${themeClasses.btn}`}
+              className={`p-1.5 rounded-lg cursor-pointer transition ${themeClasses.btn}`}
               title={periodMode === 'week' ? '上周' : '上月'}
             >
-              <ChevronLeft size={14} />
+              <ChevronLeft size={13} />
             </button>
             <button
               type="button"
@@ -201,105 +209,108 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                 setAnchorDate(todayKey);
                 setHoveredDate(null);
               }}
-              className={`px-2 py-1 rounded-lg text-[11px] cursor-pointer ${themeClasses.btn}`}
+              className={`px-2 py-1 rounded-lg text-[11px] cursor-pointer transition ${themeClasses.btn}`}
             >
               本期
             </button>
             <button
               type="button"
               onClick={() => shiftPeriod(1)}
-              className={`p-1.5 rounded-lg cursor-pointer ${themeClasses.btn}`}
+              className={`p-1.5 rounded-lg cursor-pointer transition ${themeClasses.btn}`}
               title={periodMode === 'week' ? '下周' : '下月'}
             >
-              <ChevronRight size={14} />
+              <ChevronRight size={13} />
             </button>
           </div>
         </div>
 
-        {/* 4 KPI Cards */}
+        {/* 4 Ledger KPI Cells */}
         <div className="grid grid-cols-4 gap-2">
-          <div className={`rounded-xl p-2 ${themeClasses.subtleBg}`}>
+          <div className={`rounded-xl px-2.5 py-2 ${themeClasses.subtleBg}`}>
             <div className={`text-[10px] ${themeClasses.sub}`}>参考金额</div>
-            <div className={`text-xs font-bold tabular-nums mt-0.5 truncate ${themeClasses.accent}`}>
+            <div className={`font-ledger-num text-[13px] font-bold mt-0.5 truncate ${themeClasses.accent}`}>
               {bankFormatMoney(totals.amount, 2, maskMode)}
             </div>
           </div>
-          <div className={`rounded-xl p-2 ${themeClasses.subtleBg}`}>
+          <div className={`rounded-xl px-2.5 py-2 ${themeClasses.subtleBg}`}>
             <div className={`text-[10px] ${themeClasses.sub}`}>活跃工时</div>
-            <div className="text-xs font-bold tabular-nums mt-0.5">
+            <div className="font-ledger-num text-[13px] font-bold mt-0.5">
               {(totals.activeSeconds / 3600).toFixed(1)}h
             </div>
           </div>
-          <div className={`rounded-xl p-2 ${themeClasses.subtleBg}`}>
+          <div className={`rounded-xl px-2.5 py-2 ${themeClasses.subtleBg}`}>
             <div className={`text-[10px] ${themeClasses.sub}`}>加班时长</div>
-            <div className="text-xs font-bold tabular-nums mt-0.5">
+            <div className="font-ledger-num text-[13px] font-bold mt-0.5">
               {(totals.overtimeSeconds / 3600).toFixed(1)}h
             </div>
           </div>
-          <div className={`rounded-xl p-2 ${themeClasses.subtleBg}`}>
+          <div className={`rounded-xl px-2.5 py-2 ${themeClasses.subtleBg}`}>
             <div className={`text-[10px] ${themeClasses.sub}`}>记录天数</div>
-            <div className="text-xs font-bold tabular-nums mt-0.5">{totals.days} 天</div>
+            <div className="font-ledger-num text-[13px] font-bold mt-0.5">{totals.days} 天</div>
           </div>
         </div>
 
-        {/* Period-over-period Comparison Strip */}
-        <div className={`rounded-xl px-2.5 py-2 text-[11px] flex items-start gap-2 ${themeClasses.subtleBg}`}>
-          <TrendingUp size={14} className="shrink-0 mt-0.5 text-sky-400" />
-          <div className="leading-relaxed">
-            {comparison.previous && comparison.previous.days > 0 && comparison.previousRange ? (
-              <>
-                <span className="font-semibold">
-                  环比上期（{formatRangeLabel(comparison.previousRange)}）：
+        {/* Structured Period-over-Period Comparison Strip */}
+        <div className={`pt-2.5 border-t border-dashed ${themeClasses.dashedDivider}`}>
+          {comparison.previous && comparison.previous.days > 0 && comparison.previousRange ? (
+            <div className="space-y-1.5">
+              <div className={`text-[10px] flex items-center gap-1.5 ${themeClasses.sub}`}>
+                <TrendingUp size={12} className={themeClasses.accentText} />
+                <span>较上期（{formatRangeLabel(comparison.previousRange)}）</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[10px]">
+                <span
+                  className={`px-2 py-0.5 rounded-full border font-ledger-mono ${
+                    activeDeltaHours !== null && activeDeltaHours >= 0
+                      ? themeClasses.positivePill
+                      : themeClasses.warnPill
+                  }`}
+                >
+                  活跃 {activeDeltaHours !== null && activeDeltaHours >= 0 ? '+' : ''}
+                  {activeDeltaHours?.toFixed(1)}h
                 </span>
-                <span>
-                  活跃 {(totals.activeSeconds / 3600).toFixed(1)}h /{' '}
-                  {(comparison.previous.activeSeconds / 3600).toFixed(1)}h
-                  {activeDeltaHours !== null && (
-                    <span
-                      className={`ml-1 font-mono font-semibold ${
-                        activeDeltaHours >= 0 ? 'text-emerald-400' : 'text-amber-400'
-                      }`}
-                    >
-                      ({activeDeltaHours >= 0 ? '+' : ''}
-                      {activeDeltaHours.toFixed(1)}h)
-                    </span>
-                  )}
-                  ；加班 {(totals.overtimeSeconds / 3600).toFixed(1)}h /{' '}
-                  {(comparison.previous.overtimeSeconds / 3600).toFixed(1)}h；金额{' '}
-                  {maskMode === 'none' ? bankFormatMoney(totals.amount, 2, 'none') : '¥ ****'} /{' '}
-                  {maskMode === 'none'
-                    ? bankFormatMoney(comparison.previous.amount, 2, 'none')
-                    : '¥ ****'}
-                  ；{totals.days} / {comparison.previous.days} 天
+                <span className={`px-2 py-0.5 rounded-full border font-ledger-mono ${themeClasses.neutralPill}`}>
+                  加班 {overtimeDeltaHours !== null && overtimeDeltaHours >= 0 ? '+' : ''}
+                  {overtimeDeltaHours?.toFixed(1)}h
                 </span>
-              </>
-            ) : (
-              <span className={themeClasses.sub}>
-                环比上期：暂无可比记录（上一周期没有已保存的活跃记录）
-              </span>
-            )}
-          </div>
+                <span className={`px-2 py-0.5 rounded-full border font-ledger-mono ${themeClasses.neutralPill}`}>
+                  出勤 {totals.days}/{comparison.previous.days}天
+                </span>
+                {maskMode === 'none' && (
+                  <span className={`px-2 py-0.5 rounded-full border font-ledger-mono ${themeClasses.infoPill}`}>
+                    上期 {bankFormatMoney(comparison.previous.amount, 2, 'none')}
+                  </span>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className={`text-[11px] flex items-center gap-1.5 ${themeClasses.muted}`}>
+              <TrendingUp size={12} />
+              <span>环比上期：上一周期暂无已保存记录</span>
+            </div>
+          )}
         </div>
       </section>
 
       {/* Daily Active Hours Bar Chart */}
       <section className={`rounded-2xl border p-3.5 space-y-2 ${themeClasses.card}`}>
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold">每日活跃工时柱图</h3>
-          <span className={`text-[11px] tabular-nums ${themeClasses.sub}`}>
+          <h3 className="text-xs font-semibold">每日活跃工时</h3>
+          <span className={`font-ledger-mono text-[10px] truncate ${themeClasses.sub}`}>
             {hoveredDate
               ? hoveredRecord
-                ? `${hoveredDate} · 活跃 ${(hoveredRecord.activeSeconds / 3600).toFixed(2)}h · 加班 ${(bankOvertime(hoveredRecord) / 3600).toFixed(2)}h · ${bankFormatMoney(bankDayAmount(hoveredRecord), 2, maskMode)}`
-                : `${hoveredDate} · 暂无记录`
-              : `峰值 ${(maxSeconds / 3600).toFixed(2)}h（悬停查看详情）`}
+                ? `${hoveredDate} · ${(hoveredRecord.activeSeconds / 3600).toFixed(2)}h · 班 ${(bankOvertime(hoveredRecord) / 3600).toFixed(1)}h · ${bankFormatMoney(bankDayAmount(hoveredRecord), 2, maskMode)}`
+                : `${hoveredDate} · 无记录`
+              : `峰值 ${(maxSeconds / 3600).toFixed(2)}h · 悬停查看`}
           </span>
         </div>
 
-        <div className="h-28 flex items-end gap-[3px] pt-2 pb-1">
+        <div className="h-24 flex items-end gap-[3px] pt-2 pb-1">
           {dateList.map(dateKey => {
             const rec = days[dateKey];
             const sec = rec?.activeSeconds ?? 0;
-            const heightPct = maxSeconds > 0 ? Math.max(sec > 0 ? 6 : 0, Math.round((sec / maxSeconds) * 100)) : 0;
+            const heightPct =
+              maxSeconds > 0 ? Math.max(sec > 0 ? 7 : 0, Math.round((sec / maxSeconds) * 100)) : 0;
             const dayNum = Number(dateKey.slice(8, 10));
             const showLabel =
               periodMode === 'week' || dayNum === 1 || dayNum % 5 === 0 || dayNum === dateList.length;
@@ -317,19 +328,19 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
               >
                 <div className="w-full flex-1 flex items-end justify-center">
                   <div
-                    className={`w-full max-w-[18px] rounded-t transition-all ${
+                    className={`w-full max-w-[16px] rounded-t transition-all ${
                       sec > 0
                         ? isHovered || isToday
-                          ? 'bg-gradient-to-t from-sky-400 to-amber-300'
-                          : 'bg-gradient-to-t from-sky-600/80 to-sky-400/90'
-                        : 'bg-slate-500/15 h-[2px]'
+                          ? themeClasses.chartBarActive
+                          : themeClasses.chartBar
+                        : `${themeClasses.chartBarEmpty} h-[2px]`
                     }`}
                     style={sec > 0 ? { height: `${heightPct}%` } : undefined}
                   />
                 </div>
                 <span
-                  className={`text-[9px] tabular-nums leading-none h-2.5 ${
-                    isToday ? 'text-amber-400 font-bold' : themeClasses.sub
+                  className={`font-ledger-mono text-[9px] leading-none h-2.5 ${
+                    isToday ? `${themeClasses.accentText} font-bold` : themeClasses.muted
                   }`}
                 >
                   {showLabel ? dayNum : ''}
@@ -342,15 +353,14 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
 
       {/* Calendar Activity Grid + Weekday Averages */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {/* Calendar Activity Grid */}
         <section className={`rounded-2xl border p-3.5 space-y-2 ${themeClasses.card}`}>
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold">活跃日历热力图</h3>
-            <span className={`text-[10px] ${themeClasses.sub}`}>一 ~ 日</span>
+            <h3 className="text-xs font-semibold">活跃日历热力</h3>
+            <span className={`text-[10px] ${themeClasses.muted}`}>一 ~ 日</span>
           </div>
           <div className="grid grid-cols-7 gap-1 text-center text-[10px]">
             {['一', '二', '三', '四', '五', '六', '日'].map(d => (
-              <div key={d} className={themeClasses.sub}>
+              <div key={d} className={themeClasses.muted}>
                 {d}
               </div>
             ))}
@@ -367,9 +377,9 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                   onMouseEnter={() => setHoveredDate(dateKey)}
                   onMouseLeave={() => setHoveredDate(prev => (prev === dateKey ? null : prev))}
                   title={`${dateKey}：${rec ? `${(sec / 3600).toFixed(2)}h` : '无记录'}`}
-                  className={`h-6 rounded-md border flex items-center justify-center text-[10px] tabular-nums cursor-default transition ${intensityClass(
+                  className={`h-6 rounded-md border flex items-center justify-center font-ledger-mono text-[10px] cursor-default transition ${intensityClass(
                     sec,
-                  )} ${dateKey === todayKey ? 'ring-1 ring-amber-400 font-bold' : ''}`}
+                  )} ${dateKey === todayKey ? 'ring-1 ring-current font-bold' : ''}`}
                 >
                   {dayNum}
                 </div>
@@ -378,11 +388,10 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
           </div>
         </section>
 
-        {/* Mon–Sun Weekday Averages */}
         <section className={`rounded-2xl border p-3.5 space-y-2 ${themeClasses.card}`}>
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold">星期平均活跃工时</h3>
-            <span className={`text-[10px] ${themeClasses.sub}`}>周期内均值</span>
+            <h3 className="text-xs font-semibold">星期均值</h3>
+            <span className={`text-[10px] ${themeClasses.muted}`}>周期内日均</span>
           </div>
           <div className="space-y-1.5">
             {weekdayAverages.map((item, idx) => {
@@ -391,17 +400,17 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
               return (
                 <div key={WEEKDAY_NAMES[idx]} className="flex items-center gap-2 text-[11px]">
                   <span className={`w-7 shrink-0 ${themeClasses.sub}`}>{WEEKDAY_NAMES[idx]}</span>
-                  <div className="flex-1 h-2 rounded-full bg-slate-500/20 overflow-hidden">
+                  <div className={`flex-1 h-1.5 rounded-full overflow-hidden ${themeClasses.trackBg}`}>
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-sky-500 to-amber-400 transition-all"
+                      className={`h-full rounded-full transition-all ${themeClasses.barNormal}`}
                       style={{ width: `${widthPct}%` }}
                     />
                   </div>
-                  <span className="w-11 text-right font-mono tabular-nums">
+                  <span className="w-10 text-right font-ledger-mono text-[10px]">
                     {(item.averageActiveSeconds / 3600).toFixed(1)}h
                   </span>
-                  <span className={`w-7 text-right text-[10px] ${themeClasses.sub}`}>
-                    {item.days}天
+                  <span className={`w-6 text-right text-[10px] ${themeClasses.muted}`}>
+                    {item.days}d
                   </span>
                 </div>
               );
@@ -410,31 +419,33 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
         </section>
       </div>
 
-      {/* Sortable Daily Records Table + Export */}
+      {/* Sortable Daily Ledger Table + Export */}
       <section className={`rounded-2xl border p-3.5 space-y-2.5 ${themeClasses.card}`}>
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold">每日明细（共 {recordedRows.length} 条）</h3>
+          <h3 className="text-xs font-semibold">
+            每日明细 <span className={`font-ledger-mono font-normal ${themeClasses.muted}`}>({recordedRows.length})</span>
+          </h3>
           <div className="flex gap-1.5">
             <button
               type="button"
               onClick={onExportCsv}
-              className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer ${themeClasses.btn}`}
+              className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer transition ${themeClasses.btn}`}
             >
-              <Download size={12} /> 导出 CSV
+              <Download size={11} /> CSV
             </button>
             <button
               type="button"
               onClick={onExportJson}
-              className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer ${themeClasses.btn}`}
+              className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer transition ${themeClasses.btn}`}
             >
-              <Download size={12} /> 备份 JSON
+              <Download size={11} /> 备份 JSON
             </button>
           </div>
         </div>
 
-        <div className={`max-h-60 overflow-y-auto border rounded-xl ${themeClasses.border}`}>
+        <div className={`max-h-56 overflow-y-auto ledger-scroll border rounded-xl ${themeClasses.border}`}>
           <table className="w-full text-xs">
-            <thead className={`sticky top-0 ${themeClasses.tableHead}`}>
+            <thead className={`sticky top-0 z-10 ${themeClasses.tableHead}`}>
               <tr>
                 <th className="text-left px-2.5 py-2">
                   <button
@@ -481,7 +492,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
             <tbody>
               {recordedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className={`text-center py-6 ${themeClasses.sub}`}>
+                  <td colSpan={4} className={`text-center py-6 ${themeClasses.muted}`}>
                     本期暂无记录
                   </td>
                 </tr>
@@ -496,7 +507,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                       : '时';
                   return (
                     <tr key={key} className={`border-t ${themeClasses.rowBorder}`}>
-                      <td className="px-2.5 py-1.5 font-mono">
+                      <td className="px-2.5 py-1.5 font-ledger-mono text-[11px]">
                         <span>{key}</span>
                         <span
                           className={`ml-1.5 px-1 py-0.5 rounded text-[9px] ${themeClasses.subtleBg} ${themeClasses.sub}`}
@@ -504,18 +515,18 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                           {modeTag}
                         </span>
                         {manualMin > 0 && (
-                          <span className={`ml-1 text-[10px] ${themeClasses.sub}`}>
+                          <span className={`ml-1 text-[10px] ${themeClasses.muted}`}>
                             +{manualMin}m备
                           </span>
                         )}
                       </td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">
+                      <td className="px-2 py-1.5 text-right font-ledger-mono text-[11px]">
                         {(rec.activeSeconds / 3600).toFixed(2)}h
                       </td>
-                      <td className="px-2 py-1.5 text-right tabular-nums">
+                      <td className="px-2 py-1.5 text-right font-ledger-mono text-[11px]">
                         {(bankOvertime(rec) / 3600).toFixed(2)}h
                       </td>
-                      <td className="px-2.5 py-1.5 text-right tabular-nums">
+                      <td className="px-2.5 py-1.5 text-right font-ledger-mono text-[11px]">
                         {bankFormatMoney(bankDayAmount(rec), 2, maskMode)}
                       </td>
                     </tr>

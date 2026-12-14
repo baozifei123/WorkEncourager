@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import {
+  THEME_META,
+  getPetThemeTokens,
+  getThemeBackgroundStyle,
+  getThemeTokens,
+  resolveSkinAvatarSrc,
+  resolveSkinPoseSrc,
+} from './theme';
+
+describe('theme & skin asset resolvers', () => {
+  it('resolves built-in and extended skin pose paths without broken whale- prefix', () => {
+    expect(resolveSkinPoseSrc('default', 'working')).toBe('/assets/whale-working.png');
+    expect(resolveSkinPoseSrc('warm-assistant', 'working')).toBe(
+      '/assets/skins/warm-assistant/working.png',
+    );
+    expect(resolveSkinPoseSrc('armored-whale', 'sprint')).toBe(
+      '/assets/skins/armored-whale/sprint.png',
+    );
+    expect(resolveSkinPoseSrc('custom', 'working', 'data:image/png;base64,abc')).toBe(
+      'data:image/png;base64,abc',
+    );
+  });
+
+  it('resolves avatar previews with head-crop flag for extended skins', () => {
+    expect(resolveSkinAvatarSrc('default')).toEqual({
+      src: '/assets/whale-face.png',
+      cropTop: false,
+    });
+    expect(resolveSkinAvatarSrc('warm-assistant')).toEqual({
+      src: '/assets/skins/warm-assistant/character.png',
+      cropTop: true,
+    });
+    expect(resolveSkinAvatarSrc('armored-whale')).toEqual({
+      src: '/assets/skins/armored-whale/character.png',
+      cropTop: true,
+    });
+  });
+
+  it('provides coherent main & pet tokens for all three themes', () => {
+    for (const mode of ['deep', 'cream', 'glass'] as const) {
+      const main = getThemeTokens(mode);
+      const pet = getPetThemeTokens(mode);
+      const bg = getThemeBackgroundStyle(mode, 85);
+      expect(THEME_META[mode].label.length).toBeGreaterThan(0);
+      expect(main.isLight).toBe(mode === 'cream');
+      expect(pet.pill.length).toBeGreaterThan(0);
+      expect(pet.bubbleTail.length).toBeGreaterThan(0);
+      expect(bg).toBeTruthy();
+    }
+  });
+});

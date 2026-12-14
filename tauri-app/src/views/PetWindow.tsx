@@ -10,6 +10,7 @@ import {
   PetSkinId,
   ThemeMode,
 } from '../lib/bankCore';
+import { getPetThemeTokens, resolveSkinPoseSrc } from '../components/theme';
 
 export interface PetSnapshot {
   moneyText: string;
@@ -148,7 +149,6 @@ export const PetWindow: React.FC = () => {
       const payload = event.payload;
       setSnap(prev => ({ ...prev, ...payload }));
 
-      // Floating +1 EXP particle on every whole EXP integer gain during active overtime
       if (typeof payload.expWholeCount === 'number') {
         if (prevExpWholeRef.current !== null && payload.expWholeCount > prevExpWholeRef.current) {
           if (payload.overtime && payload.active && payload.tracking && payload.motion !== false) {
@@ -163,7 +163,6 @@ export const PetWindow: React.FC = () => {
         prevExpWholeRef.current = payload.expWholeCount;
       }
 
-      // Milestone sparkle flash
       if (typeof payload.milestoneSeq === 'number') {
         if (prevMilestoneSeqRef.current !== null && payload.milestoneSeq > prevMilestoneSeqRef.current) {
           if (payload.motion !== false) triggerSparkle();
@@ -171,7 +170,6 @@ export const PetWindow: React.FC = () => {
         prevMilestoneSeqRef.current = payload.milestoneSeq;
       }
 
-      // Level-up celebration (4s celebrate pose + golden bubble + sparkle)
       if (payload.levelUpEvent && payload.levelUpEvent.seq > 0) {
         if (prevLevelUpSeqRef.current !== null && payload.levelUpEvent.seq > prevLevelUpSeqRef.current) {
           const msg = `升级！Lv.${payload.levelUpEvent.level} ${payload.levelUpEvent.title}`;
@@ -233,7 +231,6 @@ export const PetWindow: React.FC = () => {
     };
   }, []);
 
-  // Hover delay (~380ms) for privacy-safe summary card
   const handleMouseEnter = () => {
     setHovered(true);
     if (hoverTimerRef.current) window.clearTimeout(hoverTimerRef.current);
@@ -362,6 +359,7 @@ export const PetWindow: React.FC = () => {
     fn();
   };
 
+  const petTheme = getPetThemeTokens(snap.theme ?? 'deep');
   const motionEnabled = snap.motion !== false;
   const effectiveMiniMode: MiniMode =
     snap.miniMode ?? (snap.miniInfo === false ? 'hidden' : 'always');
@@ -369,20 +367,15 @@ export const PetWindow: React.FC = () => {
     effectiveMiniMode === 'always' || (effectiveMiniMode === 'hover' && hovered);
 
   const isCustomSkin = snap.skin === 'custom' && !!snap.customImage;
-  const skinBase =
-    snap.skin !== 'custom' && PET_SKINS[snap.skin]?.basePath
-      ? PET_SKINS[snap.skin].basePath
-      : '/assets';
   const celebratingNow = celebrateUntil > Date.now();
   const poseName = celebratingNow ? 'celebrate' : blinking ? 'blink' : snap.pose || 'character';
-  const imgSrc = isCustomSkin ? snap.customImage! : `${skinBase}/whale-${poseName}.png`;
+  const imgSrc = resolveSkinPoseSrc(snap.skin, poseName, snap.customImage);
 
   const displayBubble = levelUpBubble || clickBubble || snap.bubble;
   const showHoverSummary = hoverCardVisible && !menuOpen && !levelUpBubble && !clickBubble;
   const skinLabel = PET_SKINS[snap.skin]?.label ?? '默认小鲸';
   const currentMaskMode: MaskMode = snap.maskMode ?? 'partial';
 
-  // Liquid rail percentage & state styling
   const isOvertime = Boolean(snap.overtime);
   const isRunningActive = snap.active && snap.tracking && !snap.locked;
   const railPct = isOvertime
@@ -390,10 +383,10 @@ export const PetWindow: React.FC = () => {
     : Math.max(0, Math.min(100, Math.round(snap.progress ?? 0)));
 
   const railGradient = isOvertime
-    ? 'bg-gradient-to-r from-amber-500/80 via-orange-400/85 to-rose-400/85'
+    ? petTheme.railOvertime
     : isRunningActive
-      ? 'bg-gradient-to-r from-sky-500/70 via-cyan-400/75 to-amber-400/75'
-      : 'bg-slate-500/50';
+      ? petTheme.railNormal
+      : petTheme.railIdle;
 
   return (
     <div
@@ -407,49 +400,56 @@ export const PetWindow: React.FC = () => {
       }}
       title="拖动移动 · 单击听鼓励 · 双击展开面板 · 右键菜单"
     >
-      {/* Top Overlay Area: Hover Summary Card OR Speech Bubble */}
-      <div className="w-full px-1.5 min-h-[42px] flex flex-col items-center justify-end mb-0.5">
+      {/* Top Overlay Area: Hover Summary Card OR Speech Bubble with Pointer Tail */}
+      <div className="w-full px-1.5 min-h-[46px] flex flex-col items-center justify-end mb-1">
         {showHoverSummary ? (
-          <div className="w-full max-w-[212px] px-2.5 py-1.5 rounded-xl bg-slate-950/92 border border-slate-600/70 text-[10px] leading-relaxed text-slate-200 shadow-xl backdrop-blur">
+          <div
+            className={`relative w-full max-w-[210px] px-2.5 py-1.5 rounded-xl border text-[10px] leading-relaxed ${petTheme.hoverCard}`}
+          >
             {isOvertime ? (
               <>
-                <div className="flex items-center justify-between gap-1 text-amber-300 font-semibold">
+                <div className={`flex items-center justify-between gap-1 font-semibold ${petTheme.hoverOvertime}`}>
                   <span>加班 {snap.overtimeText || '00:00:00'}</span>
-                  <span className="tabular-nums">{snap.todayExpText || '+0.00 EXP'}</span>
+                  <span className="font-ledger-mono">{snap.todayExpText || '+0.00 EXP'}</span>
                 </div>
-                <div className="text-slate-300 truncate">
-                  Lv.{snap.level ?? 1}→{snap.nextLevel ?? 2} 差 {snap.remainingExpText || '0 EXP'} · 超 {snap.diligence ?? 50}%
+                <div className={`truncate ${petTheme.hoverSub}`}>
+                  Lv.{snap.level ?? 1}→{snap.nextLevel ?? 2} 差 {snap.remainingExpText || '0 EXP'} · 超{' '}
+                  {snap.diligence ?? 50}%
                 </div>
               </>
             ) : (
               <>
-                <div className="flex items-center justify-between gap-1 text-sky-300 font-medium">
+                <div className={`flex items-center justify-between gap-1 font-semibold ${petTheme.hoverPrimary}`}>
                   <span>活跃 {snap.activeText}</span>
-                  <span className="truncate">{snap.countdownText || `${snap.progress}%`}</span>
+                  <span className="font-ledger-mono truncate">{snap.countdownText || `${snap.progress}%`}</span>
                 </div>
-                {snap.nextGoalText && (
-                  <div className="text-slate-300 truncate">{snap.nextGoalText}</div>
-                )}
+                {snap.nextGoalText && <div className={`truncate ${petTheme.hoverSub}`}>{snap.nextGoalText}</div>}
               </>
             )}
+            <span
+              className={`pointer-events-none absolute left-1/2 -translate-x-1/2 -bottom-[4.5px] w-2 h-2 rotate-45 border-r border-b ${petTheme.hoverCardTail}`}
+            />
           </div>
         ) : (
           displayBubble &&
           !menuOpen && (
             <div
-              className={`px-2.5 py-1 rounded-2xl border text-[10px] leading-snug shadow-lg max-w-[208px] text-center ${
-                levelUpBubble
-                  ? 'bg-amber-950/92 border-amber-400/75 text-amber-100 font-semibold'
-                  : 'bg-slate-900/90 border-sky-400/45 text-sky-100'
+              className={`relative px-2.5 py-1 rounded-2xl border text-[10px] leading-snug max-w-[206px] text-center ${
+                levelUpBubble ? petTheme.bubbleLevelUp : petTheme.bubble
               }`}
             >
               {displayBubble}
+              <span
+                className={`pointer-events-none absolute left-1/2 -translate-x-1/2 -bottom-[4.5px] w-2 h-2 rotate-45 border-r border-b ${
+                  levelUpBubble ? petTheme.bubbleLevelUpTail : petTheme.bubbleTail
+                }`}
+              />
             </div>
           )
         )}
       </div>
 
-      {/* Pet Character + Floating +1 EXP particles */}
+      {/* Pet Character + Floating +1 EXP Particles */}
       <div
         className={`relative flex items-center justify-center cursor-grab active:cursor-grabbing ${
           bouncing ? 'pet-bounce' : motionEnabled ? 'pet-float' : ''
@@ -459,11 +459,10 @@ export const PetWindow: React.FC = () => {
         onMouseUp={handlePetMouseUp}
         onDoubleClick={handleDoubleClick}
       >
-        {/* Floating +1 EXP golden micro-text */}
         {floatingExps.map(item => (
           <span
             key={item.id}
-            className="exp-float-up pointer-events-none absolute top-2 left-1/2 z-20 px-2 py-0.5 rounded-full bg-amber-500/25 border border-amber-300/60 text-[11px] font-bold text-amber-200 shadow-md whitespace-nowrap"
+            className={`exp-float-up pointer-events-none absolute top-2 left-1/2 z-20 px-2 py-0.5 rounded-full border font-ledger-mono text-[10px] font-bold whitespace-nowrap ${petTheme.expBadge}`}
           >
             {item.label}
           </span>
@@ -473,7 +472,7 @@ export const PetWindow: React.FC = () => {
           src={imgSrc}
           alt="工时小鲸"
           draggable={false}
-          className={`w-[144px] h-[160px] object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.45)] ${
+          className={`w-[144px] h-[160px] object-contain drop-shadow-[0_8px_14px_rgba(0,0,0,0.34)] ${
             isCustomSkin ? 'rounded-2xl' : ''
           }`}
           onError={e => {
@@ -482,58 +481,50 @@ export const PetWindow: React.FC = () => {
         />
       </div>
 
-      {/* Split-Zone Mini Info Pill with Embedded Liquid Progress Rail */}
+      {/* Simplified Theme-Synced Mini Info Pill with 2px Bottom Progress Hairline */}
       <div className="h-[34px] w-full px-1.5 flex items-center justify-center">
         {showMiniBar && (
           <div
-            className={`relative overflow-hidden rounded-full bg-slate-900/92 border text-[11px] text-slate-100 shadow-lg flex items-stretch max-w-[214px] transition-all ${
-              isOvertime ? 'border-amber-400/60' : 'border-slate-600/70'
+            className={`relative overflow-hidden rounded-full border text-[11px] flex items-stretch max-w-[212px] transition-all ${
+              isOvertime ? petTheme.pillOvertime : petTheme.pill
             } ${sparkling && motionEnabled ? 'progress-sparkle' : ''}`}
           >
-            {/* Subtle full-height liquid tint fill */}
-            <div
-              className={`pointer-events-none absolute inset-y-0 left-0 opacity-20 transition-all duration-500 ${railGradient}`}
-              style={{ width: `${railPct}%` }}
-            />
-
-            {/* Crisp animated bottom progress rail */}
-            <div className="pointer-events-none absolute bottom-0 inset-x-0 h-[3px] bg-slate-800/80 overflow-hidden">
+            {/* Clean 2px bottom progress hairline */}
+            <div className={`pointer-events-none absolute bottom-0 inset-x-0 h-[2px] overflow-hidden ${petTheme.trackBg}`}>
               <div
                 className={`relative h-full transition-all duration-500 ${railGradient} ${
                   motionEnabled && isRunningActive ? 'progress-shimmer' : ''
                 } ${motionEnabled && isOvertime && isRunningActive ? 'progress-overtime-pulse' : ''}`}
                 style={{ width: `${railPct}%` }}
-              >
-                {motionEnabled && isRunningActive && railPct > 2 && railPct < 100 && (
-                  <span className="progress-glow-dot absolute right-0 top-1/2 w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_6px_2px_rgba(255,255,255,0.9)]" />
-                )}
-              </div>
+              />
             </div>
 
-            {/* LEFT ZONE: Click Money to Cycle Mask (Full -> Partial -> None) */}
+            {/* LEFT ZONE: Click Money to Cycle Mask */}
             <button
               type="button"
               onClick={handleCycleMaskFromMini}
               title={MASK_MODE_TITLES[currentMaskMode]}
-              className="relative z-10 pl-2.5 pr-2 py-1.5 flex items-center gap-1.5 hover:bg-white/10 active:bg-white/15 cursor-pointer transition-colors"
+              className={`relative z-10 pl-2.5 pr-2 py-1.5 flex items-center gap-1.5 cursor-pointer transition-colors ${petTheme.pillHover}`}
             >
               <span
-                className={`w-2 h-2 rounded-full shrink-0 ${
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                   snap.locked
-                    ? 'bg-rose-400'
+                    ? 'bg-rose-500'
                     : isOvertime
-                      ? 'bg-amber-400'
+                      ? 'bg-amber-500'
                       : snap.active && snap.tracking
-                        ? 'bg-emerald-400'
+                        ? 'bg-emerald-500'
                         : 'bg-slate-400'
                 }`}
               />
-              <span className="font-semibold tabular-nums whitespace-nowrap">{snap.moneyText}</span>
+              <span className={`font-ledger-num font-semibold whitespace-nowrap ${petTheme.moneyText}`}>
+                {snap.moneyText}
+              </span>
             </button>
 
-            <div className="relative z-10 w-[1px] my-1.5 bg-slate-600/50" />
+            <div className={`relative z-10 w-[1px] my-1.5 ${petTheme.divider}`} />
 
-            {/* RIGHT ZONE: Progress % OR Live +EXP (Overtime) -> Click to Open/Snap Main Panel */}
+            {/* RIGHT ZONE: Progress % OR Live +EXP -> Click to Open/Snap Main Panel */}
             <button
               type="button"
               onClick={() => void handleToggleMain()}
@@ -542,24 +533,23 @@ export const PetWindow: React.FC = () => {
                   ? `Lv.${snap.level ?? 1} ${snap.levelTitle ?? ''}（升级进度 ${railPct}%）· 点击打开主面板`
                   : `今日计划进度 ${snap.progress}% · 点击打开主面板`
               }
-              className="relative z-10 pl-2 pr-2.5 py-1.5 flex items-center gap-1 hover:bg-white/10 active:bg-white/15 cursor-pointer transition-colors"
+              className={`relative z-10 pl-2 pr-2.5 py-1.5 flex items-center cursor-pointer transition-colors ${petTheme.pillHover}`}
             >
               {isOvertime ? (
-                <span className="text-[10px] font-bold text-amber-300 tabular-nums whitespace-nowrap">
+                <span className={`font-ledger-mono text-[10px] font-bold whitespace-nowrap ${petTheme.expText}`}>
                   {snap.todayExpText || '+0.00 EXP'}
                 </span>
               ) : (
-                <span className="text-[10px] text-slate-300 tabular-nums whitespace-nowrap">
+                <span className={`font-ledger-mono text-[10px] font-medium whitespace-nowrap ${petTheme.pctText}`}>
                   {snap.progress}%
                 </span>
               )}
-              <span className="text-[9px] text-slate-400 leading-none">↗</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Compact Floating Context Menu */}
+      {/* Theme-Synced Compact Floating Context Menu */}
       {menuOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/15"
@@ -571,15 +561,15 @@ export const PetWindow: React.FC = () => {
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="w-[186px] rounded-xl bg-slate-900/95 border border-slate-600/70 shadow-2xl p-1.5 text-[11px] text-slate-100 backdrop-blur"
+            className={`w-[186px] rounded-xl border p-1.5 text-[11px] ${petTheme.menu}`}
           >
             <button
               type="button"
               onClick={() => runMenuAction(() => void handleToggleMain())}
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
+              className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between cursor-pointer transition ${petTheme.menuItemHover}`}
             >
               <span>打开 / 收起面板</span>
-              <span className="text-[10px] text-slate-400">双击</span>
+              <span className={`text-[10px] ${petTheme.menuSub}`}>双击</span>
             </button>
             <button
               type="button"
@@ -588,10 +578,10 @@ export const PetWindow: React.FC = () => {
                   void invoke('trigger_action_from_pet', { action: 'cycle-mask' });
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
+              className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between cursor-pointer transition ${petTheme.menuItemHover}`}
             >
               <span>切换隐私遮罩</span>
-              <span className="text-[10px] text-slate-400">点金额</span>
+              <span className={`text-[10px] ${petTheme.menuSub}`}>点金额</span>
             </button>
             <button
               type="button"
@@ -600,16 +590,16 @@ export const PetWindow: React.FC = () => {
                   void invoke('trigger_action_from_pet', { action: 'toggle-tracking' });
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
+              className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between cursor-pointer transition ${petTheme.menuItemHover}`}
             >
               <span>{snap.tracking ? '暂停计时' : '开始计时'}</span>
               <span
-                className={`text-[10px] ${snap.tracking ? 'text-emerald-400' : 'text-amber-300'}`}
+                className={`text-[10px] font-medium ${snap.tracking ? 'text-emerald-500' : 'text-amber-500'}`}
               >
                 {snap.tracking ? '运行中' : '已暂停'}
               </span>
             </button>
-            <div className="my-1 border-t border-slate-700/70" />
+            <div className={`my-1 border-t border-dashed ${petTheme.menuDivider}`} />
             <button
               type="button"
               onClick={() =>
@@ -617,10 +607,12 @@ export const PetWindow: React.FC = () => {
                   void invoke('trigger_action_from_pet', { action: 'cycle-skin' });
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
+              className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between cursor-pointer transition ${petTheme.menuItemHover}`}
             >
               <span>切换皮肤</span>
-              <span className="text-[10px] text-sky-300 truncate max-w-[70px]">{skinLabel}</span>
+              <span className={`text-[10px] font-medium truncate max-w-[74px] ${petTheme.menuAccent}`}>
+                {skinLabel}
+              </span>
             </button>
             <button
               type="button"
@@ -629,10 +621,12 @@ export const PetWindow: React.FC = () => {
                   void invoke('trigger_action_from_pet', { action: 'cycle-mini' });
                 })
               }
-              className="w-full text-left px-2.5 py-1.5 rounded-lg hover:bg-sky-500/25 flex items-center justify-between cursor-pointer"
+              className={`w-full text-left px-2.5 py-1.5 rounded-lg flex items-center justify-between cursor-pointer transition ${petTheme.menuItemHover}`}
             >
               <span>迷你条模式</span>
-              <span className="text-[10px] text-sky-300">{MINI_MODE_LABELS[effectiveMiniMode]}</span>
+              <span className={`text-[10px] font-medium ${petTheme.menuAccent}`}>
+                {MINI_MODE_LABELS[effectiveMiniMode]}
+              </span>
             </button>
           </div>
         </div>

@@ -2,12 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import {
-  Activity,
   Award,
-  Calendar,
+  BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   Eye,
   EyeOff,
+  FilePlus2,
   Lock,
   Minimize2,
   Pause,
@@ -61,7 +64,11 @@ import {
 import { HistoryTab } from '../components/HistoryTab';
 import { ReceiptModal } from '../components/ReceiptModal';
 import { SettingsTab } from '../components/SettingsTab';
-import { THEME_LABELS, getThemeBackgroundStyle, getThemeTokens } from '../components/theme';
+import {
+  getThemeBackgroundStyle,
+  getThemeTokens,
+  resolveSkinAvatarSrc,
+} from '../components/theme';
 
 interface InputSample {
   now_ms: number;
@@ -118,6 +125,10 @@ export const MainPanel: React.FC = () => {
   const [customPetImage, setCustomPetImage] = useState<string | null>(null);
   const [goalCelebration, setGoalCelebration] = useState<string>('');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Collapsible secondary blocks on Today view for single-screen focus
+  const [goalsExpanded, setGoalsExpanded] = useState<boolean>(false);
+  const [noteComposerOpen, setNoteComposerOpen] = useState<boolean>(false);
 
   // Manual note input
   const [noteMinutes, setNoteMinutes] = useState<string>('30');
@@ -180,14 +191,12 @@ export const MainPanel: React.FC = () => {
       const diligenceNow = bankDiligencePercentile(overtimeSec);
       const goalNow = bankGoalProgress(earned, currentBank.settings.customGoals);
 
-      // Detect reaching 100% planned hours once per day
       if (pct >= 100 && activeNow && trackingRef.current && reachedFullDayRef.current !== todayKeyNow) {
         reachedFullDayRef.current = todayKeyNow;
         milestoneSeqRef.current += 1;
         triggerBarSparkle();
       }
 
-      // Detect cumulative level-up while actively tracking
       if (seenLevelRef.current === null) {
         seenLevelRef.current = growthNow.level;
       } else if (growthNow.level > seenLevelRef.current) {
@@ -290,7 +299,6 @@ export const MainPanel: React.FC = () => {
       setBank(prev => {
         const nextSettings: BankSettings = { ...prev.settings, ...patch };
         const nextDays = { ...prev.days };
-        // If today was previously unconfigured in days mode and is now valid, refresh today's snapshot only
         const today = bankDate(Date.now());
         const existingToday = nextDays[today];
         if (existingToday && existingToday.unconfigured) {
@@ -405,18 +413,17 @@ export const MainPanel: React.FC = () => {
         }
       }
 
-      // Load optional custom pet image & auto-launch status
       try {
         const img = await invoke<string | null>('get_custom_pet_image');
         if (mounted && img) setCustomPetImage(img);
       } catch {
-        // ignore if command not ready
+        // ignore
       }
       try {
         const enabled = await invoke<boolean>('get_auto_launch');
         if (mounted) setAutoLaunch(Boolean(enabled));
       } catch {
-        // ignore if command not ready
+        // ignore
       }
     })();
 
@@ -485,7 +492,7 @@ export const MainPanel: React.FC = () => {
     return () => window.clearInterval(saveTimer);
   }, [persistNow]);
 
-  // Main 1-second sampling loop using native Rust GetLastInputInfo + lock-screen detection
+  // Main 1-second sampling loop
   useEffect(() => {
     lastTickRef.current = Date.now();
     const timer = window.setInterval(async () => {
@@ -502,7 +509,6 @@ export const MainPanel: React.FC = () => {
         sample = null;
       }
 
-      // Lock-screen handling (off / manual / auto)
       const lockMode = bankLockMode(bankRef.current.settings);
       const sampleLocked = Boolean(sample?.is_locked);
       if (lockMode !== 'off') {
@@ -581,14 +587,13 @@ export const MainPanel: React.FC = () => {
         }
       }
 
-      // Broadcast live snapshot to transparent Pet window
       pushPetSnapshot(currentBank, activeNow, now);
     }, 1000);
 
     return () => window.clearInterval(timer);
   }, [showToast, pushPetSnapshot]);
 
-  // Immediate zero-latency push to PetWindow whenever user toggles mask/tracking/skin/mini/theme/motion
+  // Immediate zero-latency push to PetWindow on state/settings changes
   useEffect(() => {
     pushPetSnapshot(bank, activeRef.current, Date.now());
   }, [
@@ -726,6 +731,7 @@ export const MainPanel: React.FC = () => {
       return next;
     });
     setNoteText('');
+    setNoteComposerOpen(false);
     showToast('已记入手动备注（不虚增活跃工时与金额）');
   };
 
@@ -812,30 +818,20 @@ export const MainPanel: React.FC = () => {
   };
 
   const activeSkin = bank.settings.petSkin ?? 'default';
-  const headerAvatarSrc =
-    activeSkin === 'custom' && customPetImage
-      ? customPetImage
-      : `${PET_SKINS[activeSkin]?.basePath || '/assets'}/whale-face.png`;
-
-  const statusText =
-    isLocked && bankLockMode(bank.settings) !== 'off'
-      ? 'Windows 锁屏暂停'
-      : !tracking
-        ? signedOff
-          ? '今日已收工'
-          : '已暂停计时'
-        : isActive
-          ? '键鼠活跃计时中'
-          : '短暂空闲（不计入）';
+  const headerAvatar = resolveSkinAvatarSrc(activeSkin, customPetImage);
 
   const statusPill =
     isLocked && bankLockMode(bank.settings) !== 'off'
-      ? { label: '锁屏暂停', cls: 'bg-rose-500/20 text-rose-400' }
+      ? { label: '锁屏暂停', cls: themeClasses.dangerPill, dot: 'bg-rose-500' }
       : !tracking
-        ? { label: signedOff ? '已收工' : '已暂停', cls: 'bg-slate-500/20 text-slate-400' }
+        ? {
+            label: signedOff ? '今日已收工' : '计时暂停',
+            cls: signedOff ? themeClasses.stampBorder + ' ' + themeClasses.stampText : themeClasses.neutralPill,
+            dot: signedOff ? 'bg-[#b5372b]' : 'bg-slate-400',
+          }
         : isActive
-          ? { label: '活跃中', cls: 'bg-emerald-500/20 text-emerald-400' }
-          : { label: '空闲待机', cls: 'bg-amber-500/20 text-amber-400' };
+          ? { label: '活跃计时中', cls: themeClasses.positivePill, dot: 'bg-emerald-500' }
+          : { label: '短暂空闲', cls: themeClasses.warnPill, dot: 'bg-amber-500' };
 
   const etaNextGoalText = useMemo(() => {
     if (!goalProgress.nextGoal || todayDay.hourlyRate <= 0) return '';
@@ -843,35 +839,71 @@ export const MainPanel: React.FC = () => {
       1,
       Math.ceil((goalProgress.remainingToNext / todayDay.hourlyRate) * 60),
     );
-    return mins >= 60 ? `${Math.floor(mins / 60)}小时${mins % 60}分` : `${mins}分钟`;
+    return mins >= 60 ? `${Math.floor(mins / 60)}h${mins % 60}m` : `${mins}分钟`;
   }, [goalProgress.nextGoal, goalProgress.remainingToNext, todayDay.hourlyRate]);
 
   const motionEnabled = bank.settings.motion !== false;
   const overtimeModeNow = bankIsOvertimeMode(todayDay, isActive && tracking);
   const todayExpNow = bankGrowthExp(todayOvertime);
   const mainBarActive = tracking && isActive && !(isLocked && bankLockMode(bank.settings) !== 'off');
+  const countdownText = formatEndCountdown(bank.settings.endTime, tracking);
+  const manualEntries = todayDay.manualEntries ?? [];
 
   return (
-    <div
-      className={`flex flex-col h-full transition-colors ${themeClasses.root}`}
-      style={getThemeBackgroundStyle(theme, themeAlpha)}
-    >
-      {/* Top Header Bar */}
-      <header className={`px-3.5 pt-3 pb-2 space-y-2 border-b ${themeClasses.border}`}>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <img
-              src={headerAvatarSrc}
-              alt="logo"
-              className="w-8 h-8 rounded-lg object-contain bg-sky-500/15 p-0.5 shrink-0"
-              onError={e => {
-                (e.currentTarget as HTMLImageElement).src = '/assets/whale-face.png';
-              }}
-            />
-            <div className="min-w-0">
-              <h1 className="text-sm font-bold leading-tight truncate">上班鼓励器 · 工时银行</h1>
-              <p className={`text-[11px] truncate ${themeClasses.sub}`}>
-                {todayKey} · {statusText}
+    <div className="w-full h-full p-1.5 bg-transparent">
+      <div
+        className={`relative flex flex-col h-full rounded-[20px] border overflow-hidden transition-colors paper-grain ${
+          themeClasses.isLight ? 'paper-grain-light' : ''
+        } ${themeClasses.root} ${themeClasses.shellBorder}`}
+        style={getThemeBackgroundStyle(theme, themeAlpha)}
+      >
+        {/* Single-Row Frameless Draggable Header */}
+        <header
+          className={`relative z-10 px-3.5 py-2.5 flex items-center justify-between gap-2 border-b ${themeClasses.border}`}
+        >
+          <div
+            data-tauri-drag-region
+            className="flex items-center gap-2.5 min-w-0 flex-1 cursor-grab active:cursor-grabbing"
+          >
+            <div
+              data-tauri-drag-region
+              className={`w-8 h-8 rounded-xl overflow-hidden border shrink-0 flex items-center justify-center ${themeClasses.border} ${themeClasses.subtleBg}`}
+            >
+              <img
+                data-tauri-drag-region
+                src={headerAvatar.src}
+                alt="工时小鲸"
+                draggable={false}
+                className={
+                  headerAvatar.cropTop
+                    ? 'w-full h-full object-cover object-top scale-125 translate-y-0.5'
+                    : 'w-full h-full object-contain p-0.5'
+                }
+                onError={e => {
+                  (e.currentTarget as HTMLImageElement).src = '/assets/whale-face.png';
+                }}
+              />
+            </div>
+            <div data-tauri-drag-region className="min-w-0">
+              <div data-tauri-drag-region className="flex items-center gap-1.5">
+                <h1
+                  data-tauri-drag-region
+                  className="text-[13px] font-bold tracking-wide leading-tight truncate"
+                >
+                  工时银行
+                </h1>
+                <span
+                  data-tauri-drag-region
+                  className={`font-ledger-mono text-[9px] tracking-[0.14em] uppercase ${themeClasses.muted}`}
+                >
+                  TIME BANK
+                </span>
+              </div>
+              <p
+                data-tauri-drag-region
+                className={`font-ledger-mono text-[10px] leading-tight mt-0.5 truncate ${themeClasses.sub}`}
+              >
+                {todayKey} · {countdownText}
               </p>
             </div>
           </div>
@@ -881,591 +913,655 @@ export const MainPanel: React.FC = () => {
               type="button"
               title="切换隐私遮罩（全遮 / 尾数 / 明文）"
               onClick={() => setMaskMode(prev => bankNextMaskMode(prev))}
-              className={`px-2 py-1.5 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer ${themeClasses.btn}`}
+              className={`px-2 py-1.5 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer transition ${themeClasses.btn}`}
             >
-              {maskMode === 'none' ? <Eye size={13} /> : <EyeOff size={13} />}
+              {maskMode === 'none' ? <Eye size={12} /> : <EyeOff size={12} />}
               <span>{maskMode === 'full' ? '全遮' : maskMode === 'partial' ? '尾数' : '明文'}</span>
             </button>
             <button
               type="button"
               title={tracking ? '暂停采样' : '开始采样'}
               onClick={handleToggleTracking}
-              className={`p-1.5 rounded-lg cursor-pointer ${
+              className={`p-1.5 rounded-lg cursor-pointer transition ${
                 tracking
-                  ? 'bg-emerald-600/85 hover:bg-emerald-500 text-white'
-                  : 'bg-amber-600/85 hover:bg-amber-500 text-white'
+                  ? 'bg-emerald-600/90 hover:bg-emerald-500 text-white'
+                  : 'bg-amber-600/90 hover:bg-amber-500 text-white'
               }`}
             >
-              {tracking ? <Pause size={14} /> : <Play size={14} />}
+              {tracking ? <Pause size={13} /> : <Play size={13} />}
             </button>
             <button
               type="button"
               title={bank.settings.alwaysOnTop ? '取消置顶窗口' : '置顶窗口'}
               onClick={() => updateSettings({ alwaysOnTop: !bank.settings.alwaysOnTop })}
-              className={`p-1.5 rounded-lg cursor-pointer ${
-                bank.settings.alwaysOnTop
-                  ? 'bg-sky-600 text-white'
-                  : themeClasses.btn
+              className={`p-1.5 rounded-lg cursor-pointer transition ${
+                bank.settings.alwaysOnTop ? themeClasses.btnActive : themeClasses.btn
               }`}
             >
-              <Pin size={14} />
+              <Pin size={13} />
             </button>
             <button
               type="button"
               title="收起到桌面小鲸"
               onClick={() => void invoke('hide_main_window').catch(() => {})}
-              className={`p-1.5 rounded-lg cursor-pointer ${themeClasses.btn}`}
+              className={`p-1.5 rounded-lg cursor-pointer transition ${themeClasses.btn}`}
             >
-              <Minimize2 size={14} />
+              <Minimize2 size={13} />
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Theme Quick-Switcher Strip */}
-        <div className="flex items-center justify-between gap-2 text-[11px]">
-          <div className={`inline-flex rounded-lg p-0.5 ${themeClasses.subtleBg}`}>
-            {(['deep', 'cream', 'glass'] as const).map(t => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => updateSettings({ theme: t })}
-                className={`px-2 py-0.5 rounded-md cursor-pointer transition ${
-                  theme === t ? 'bg-sky-600 text-white font-semibold' : themeClasses.sub
-                }`}
-              >
-                {THEME_LABELS[t]}
-              </button>
-            ))}
+        {/* Contextual Alert Banners */}
+        {fatalError && (
+          <div className={`relative z-10 mx-3.5 mt-2.5 px-3 py-2 rounded-xl border text-xs ${themeClasses.dangerPill}`}>
+            <strong>数据保护已触发：</strong>
+            {fatalError}
           </div>
-          <span className={`tabular-nums ${themeClasses.sub}`}>
-            {formatEndCountdown(bank.settings.endTime, tracking)}
-          </span>
-        </div>
-      </header>
+        )}
 
-      {/* Fatal storage protection banner */}
-      {fatalError && (
-        <div className="mx-3.5 mt-2.5 p-3 rounded-xl bg-red-900/40 border border-red-500/60 text-xs text-red-200">
-          <strong>数据保护已触发：</strong>
-          {fatalError}
-        </div>
-      )}
-
-      {/* Rest reminder banner */}
-      {restAlert && (
-        <div className="mx-3.5 mt-2.5 p-2.5 rounded-xl bg-emerald-900/40 border border-emerald-500/50 text-xs flex items-center justify-between gap-2 text-emerald-100">
-          <span>
-            已连续专注 {bank.settings.restReminderMinutes} 分钟，起来喝口水、远眺 2 分钟吧！
-          </span>
-          <button
-            type="button"
-            onClick={() => setRestAlert(false)}
-            className="px-2 py-1 rounded bg-emerald-600/70 hover:bg-emerald-600 text-white cursor-pointer shrink-0"
+        {restAlert && (
+          <div
+            className={`relative z-10 mx-3.5 mt-2.5 px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${themeClasses.positivePill}`}
           >
-            知道了
-          </button>
-        </div>
-      )}
+            <span>
+              已连续专注 {bank.settings.restReminderMinutes} 分钟，起来喝口水、远眺 2 分钟吧。
+            </span>
+            <button
+              type="button"
+              onClick={() => setRestAlert(false)}
+              className={`px-2 py-0.5 rounded-md text-[11px] font-medium cursor-pointer shrink-0 ${themeClasses.primaryBtn}`}
+            >
+              知道了
+            </button>
+          </div>
+        )}
 
-      {/* Goal unlock celebration banner */}
-      {goalCelebration && (
-        <div className="mx-3.5 mt-2.5 p-2.5 rounded-xl bg-amber-500/20 border border-amber-400/50 text-xs flex items-center justify-between gap-2 text-amber-200">
-          <span className="flex items-center gap-1.5 font-medium">
-            <Trophy size={14} className="text-amber-300 shrink-0" />
-            {goalCelebration}
-          </span>
-          <button
-            type="button"
-            onClick={() => setGoalCelebration('')}
-            className="text-[11px] opacity-80 hover:opacity-100 cursor-pointer"
+        {goalCelebration && (
+          <div
+            className={`relative z-10 mx-3.5 mt-2.5 px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${themeClasses.accentSoft}`}
           >
-            关闭
-          </button>
-        </div>
-      )}
+            <span className="flex items-center gap-1.5 font-medium">
+              <Trophy size={13} className="shrink-0" />
+              {goalCelebration}
+            </span>
+            <button
+              type="button"
+              onClick={() => setGoalCelebration('')}
+              className="text-[11px] opacity-75 hover:opacity-100 cursor-pointer shrink-0"
+            >
+              关闭
+            </button>
+          </div>
+        )}
 
-      {/* Main Scroll Area */}
-      <main className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
-        {tab === 'today' && (
-          <>
-            {/* Unconfigured Days Mode Alert */}
-            {todayDay.unconfigured && (
-              <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/40 text-xs flex items-center justify-between gap-2">
-                <span>当前为计薪日模式，本月（{monthKey}）尚未配置计薪天数。</span>
-                <button
-                  type="button"
-                  onClick={() => setTab('settings')}
-                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white shrink-0 cursor-pointer"
-                >
-                  去设置
-                </button>
-              </div>
-            )}
-
-            {/* Hero Earnings Card */}
-            <section className={`rounded-2xl border p-4 ${themeClasses.card}`}>
-              <div className="flex items-center justify-between gap-2">
-                <span className={`text-xs ${themeClasses.sub}`}>
-                  {bankIsRestDay(todayDay)
-                    ? '今日休息日（活跃时间仅计入加班与成长）'
-                    : '今日参考金额（点击切换隐私遮罩）'}
-                </span>
-                <span
-                  className={`text-[11px] px-2 py-0.5 rounded-full flex items-center gap-1 ${statusPill.cls}`}
-                >
-                  {isLocked && bankLockMode(bank.settings) !== 'off' && <Lock size={10} />}
-                  {statusPill.label}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setMaskMode(prev => bankNextMaskMode(prev))}
-                title="点击切换隐私遮罩"
-                className={`block text-left text-3xl font-bold tracking-tight mt-1 tabular-nums cursor-pointer ${themeClasses.accent}`}
-              >
-                {bankFormatMoney(todayEarned, 4, maskMode)}
-              </button>
-
-              <div className="mt-3">
-                <div className="flex justify-between text-xs mb-1">
-                  <span className={themeClasses.sub}>
-                    计划进度（{bankFormatDuration(todayDay.activeSeconds)} / {todayDay.dayHours}h）
-                  </span>
-                  <span className="font-medium tabular-nums">{todayPct.toFixed(1)}%</span>
-                </div>
+        {/* Main Content Scroll Area */}
+        <main className="relative z-10 flex-1 overflow-y-auto ledger-scroll px-3.5 py-3 space-y-2.5">
+          {tab === 'today' && (
+            <>
+              {todayDay.unconfigured && (
                 <div
-                  className={`relative h-2.5 rounded-full bg-slate-500/25 overflow-hidden ${
-                    barSparkle && motionEnabled ? 'progress-sparkle' : ''
-                  }`}
+                  className={`px-3 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${themeClasses.warnPill}`}
                 >
-                  {/* Milestone quarter ticks */}
-                  {[25, 50, 75].map(mark => (
-                    <span
-                      key={mark}
-                      className="pointer-events-none absolute top-0 bottom-0 w-[1px] bg-white/15 z-10"
-                      style={{ left: `${mark}%` }}
-                    />
-                  ))}
-                  <div
-                    className={`relative h-full rounded-full transition-all duration-500 ${
-                      overtimeModeNow
-                        ? 'bg-gradient-to-r from-amber-500 via-orange-400 to-rose-400'
-                        : mainBarActive
-                          ? 'bg-gradient-to-r from-sky-500 via-cyan-400 to-amber-400'
-                          : 'bg-slate-500/70'
-                    } ${motionEnabled && mainBarActive ? 'progress-shimmer' : ''} ${
-                      motionEnabled && overtimeModeNow && mainBarActive
-                        ? 'progress-overtime-pulse'
-                        : ''
-                    }`}
-                    style={{ width: `${todayPct}%` }}
+                  <span>计薪日模式：本月（{monthKey}）尚未配置计薪天数。</span>
+                  <button
+                    type="button"
+                    onClick={() => setTab('settings')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] shrink-0 cursor-pointer ${themeClasses.primaryBtn}`}
                   >
-                    {motionEnabled && mainBarActive && todayPct > 2 && todayPct < 100 && (
-                      <span className="progress-glow-dot absolute right-0 top-1/2 w-2 h-2 rounded-full bg-white shadow-[0_0_8px_2px_rgba(255,255,255,0.9)]" />
+                    去设置
+                  </button>
+                </div>
+              )}
+
+              {/* Hero Time Bank Ledger Card */}
+              <section className={`rounded-2xl border p-4 ${themeClasses.heroCard}`}>
+                {/* Ledger Eyebrow + Status Stamp */}
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`font-ledger-mono text-[10px] tracking-[0.16em] uppercase ${themeClasses.muted}`}
+                  >
+                    {bankIsRestDay(todayDay) ? 'REST DAY · OVERTIME ONLY' : 'DAILY LEDGER · ESTIMATE'}
+                  </span>
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full border font-medium flex items-center gap-1.5 ${statusPill.cls}`}
+                  >
+                    {isLocked && bankLockMode(bank.settings) !== 'off' ? (
+                      <Lock size={10} />
+                    ) : (
+                      <span className={`w-1.5 h-1.5 rounded-full ${statusPill.dot}`} />
                     )}
+                    {statusPill.label}
+                  </span>
+                </div>
+
+                {/* Hero Amount Readout */}
+                <div className="mt-2 flex items-baseline justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setMaskMode(prev => bankNextMaskMode(prev))}
+                    title="点击切换隐私遮罩"
+                    className={`text-left font-ledger-num text-[34px] leading-none font-bold tracking-tight cursor-pointer transition-opacity hover:opacity-85 ${themeClasses.accent}`}
+                  >
+                    {bankFormatMoney(todayEarned, 4, maskMode)}
+                  </button>
+                  <span className={`text-[10px] shrink-0 ${themeClasses.muted}`}>
+                    {bankIsRestDay(todayDay)
+                      ? '休息日仅计成长'
+                      : bankMaskTimeout(bank.settings) > 0 && maskMode === 'none'
+                        ? `${bankMaskTimeout(bank.settings)}s后重遮`
+                        : '点金额切遮罩'}
+                  </span>
+                </div>
+
+                {/* Planned Hours Rail */}
+                <div className="mt-3.5">
+                  <div className="flex items-center justify-between text-[11px] mb-1.5">
+                    <span className={themeClasses.sub}>
+                      今日工时{' '}
+                      <span className="font-ledger-mono font-medium">
+                        {bankFormatDuration(todayDay.activeSeconds)}
+                      </span>{' '}
+                      / {todayDay.dayHours}h
+                    </span>
+                    <span className="font-ledger-mono font-semibold">{todayPct.toFixed(1)}%</span>
+                  </div>
+                  <div
+                    className={`relative h-2 rounded-full overflow-hidden ${themeClasses.trackBg} ${
+                      barSparkle && motionEnabled ? 'progress-sparkle' : ''
+                    }`}
+                  >
+                    {[25, 50, 75].map(mark => (
+                      <span
+                        key={mark}
+                        className={`pointer-events-none absolute top-0 bottom-0 w-[1px] z-10 ${
+                          themeClasses.isLight ? 'bg-white/65' : 'bg-white/15'
+                        }`}
+                        style={{ left: `${mark}%` }}
+                      />
+                    ))}
+                    <div
+                      className={`relative h-full rounded-full transition-all duration-500 ${
+                        overtimeModeNow
+                          ? themeClasses.barOvertime
+                          : mainBarActive
+                            ? themeClasses.barNormal
+                            : themeClasses.barIdle
+                      } ${motionEnabled && mainBarActive ? 'progress-shimmer' : ''} ${
+                        motionEnabled && overtimeModeNow && mainBarActive
+                          ? 'progress-overtime-pulse'
+                          : ''
+                      }`}
+                      style={{ width: `${todayPct}%` }}
+                    />
                   </div>
                 </div>
-              </div>
 
-              {/* Live Overtime Growth Strip (auto-expands in overtime mode) */}
-              {overtimeModeNow && (
-                <div className="mt-3 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
-                      <Sparkles size={13} /> 加班成长实况 · Lv.{growth.level} {growth.title}
-                    </span>
-                    <span className="text-xs font-bold text-amber-200 tabular-nums">
-                      今日 +{todayExpNow.toFixed(2)} EXP
-                    </span>
-                  </div>
-                  <div>
-                    <div className="flex justify-between text-[11px] mb-1">
-                      <span className={themeClasses.sub}>
-                        距 Lv.{growth.nextLevel}（{growth.nextTitle}）还差 {growth.remainingExp.toFixed(1)} EXP
+                {/* Live Overtime Growth Strip (auto-expands only in overtime mode) */}
+                {overtimeModeNow && (
+                  <div className={`mt-3 rounded-xl border p-2.5 space-y-1.5 ${themeClasses.accentSoft}`}>
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold flex items-center gap-1">
+                        <Sparkles size={12} /> 加班成长 · Lv.{growth.level} {growth.title}
                       </span>
-                      <span className="text-amber-300 font-medium tabular-nums">
-                        {growth.percent.toFixed(1)}%
+                      <span className="font-ledger-mono font-bold">
+                        +{todayExpNow.toFixed(2)} EXP
                       </span>
                     </div>
-                    <div className="relative h-2 rounded-full bg-amber-950/50 overflow-hidden">
+                    <div className={`relative h-1.5 rounded-full overflow-hidden ${themeClasses.trackBg}`}>
                       <div
-                        className={`relative h-full rounded-full bg-gradient-to-r from-amber-500 via-orange-400 to-rose-400 transition-all duration-500 ${
-                          motionEnabled && mainBarActive
-                            ? 'progress-shimmer progress-overtime-pulse'
-                            : ''
+                        className={`relative h-full rounded-full transition-all duration-500 ${themeClasses.barOvertime} ${
+                          motionEnabled && mainBarActive ? 'progress-shimmer progress-overtime-pulse' : ''
                         }`}
                         style={{ width: `${Math.max(3, growth.percent)}%` }}
                       />
                     </div>
+                    <div className="flex items-center justify-between text-[10px] opacity-90">
+                      <span>
+                        距 Lv.{growth.nextLevel} 差 {growth.remainingExp.toFixed(1)} EXP · 超{' '}
+                        <strong>{diligence}%</strong> 同行
+                        {growthHistory.beatsMonthRecord ? ' · 破本月纪录' : ''}
+                      </span>
+                      <span>记得适时休息</span>
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between text-[11px] text-amber-200/90">
-                    <span>
-                      今日勤奋超过 <strong>{diligence}%</strong> 同行
-                      {growthHistory.beatsMonthRecord
-                        ? ' · 已破本月纪录'
-                        : growthHistory.beatsRecentAvg
-                          ? ' · 高于近30天均值'
-                          : ''}
-                    </span>
-                    <span className={themeClasses.sub}>记得适时休息</span>
-                  </div>
-                </div>
-              )}
+                )}
 
-              <div className="grid grid-cols-3 gap-2 mt-3.5">
-                <div className={`rounded-xl p-2.5 ${themeClasses.subtleBg}`}>
-                  <div className={`text-[11px] ${themeClasses.sub}`}>今日加班</div>
-                  <div className="text-sm font-semibold tabular-nums mt-0.5">
-                    {bankFormatDuration(todayOvertime)}
-                  </div>
-                </div>
-                <div className={`rounded-xl p-2.5 ${themeClasses.subtleBg}`}>
-                  <div className={`text-[11px] ${themeClasses.sub}`}>本月累计参考</div>
-                  <div className="text-sm font-semibold tabular-nums mt-0.5 truncate">
-                    {bankFormatMoney(monthTotals.amount, 2, maskMode)}
-                  </div>
-                </div>
-                <div className={`rounded-xl p-2.5 ${themeClasses.subtleBg}`}>
-                  <div className={`text-[11px] ${themeClasses.sub}`}>成长等级</div>
-                  <div className="text-sm font-semibold mt-0.5 truncate">
-                    Lv.{growth.level} {growth.title}
-                  </div>
-                </div>
-              </div>
+                {/* Dashed Ledger Separator */}
+                <div className={`my-3.5 border-t border-dashed ${themeClasses.dashedDivider}`} />
 
-              <div className="mt-3.5 flex items-center justify-between gap-2">
-                <span className={`text-[11px] ${themeClasses.sub}`}>
-                  {bank.settings.calculationMode === 'days' ? '按计薪日模式' : '按月工时模式'}
-                  {bankMaskTimeout(bank.settings) > 0 && maskMode === 'none'
-                    ? ` · ${bankMaskTimeout(bank.settings)}s后自动重遮`
-                    : ''}
-                </span>
+                {/* Compact 3-Column Ledger Strip */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div className={`rounded-xl px-2.5 py-2 ${themeClasses.subtleBg}`}>
+                    <div className={`text-[10px] ${themeClasses.sub}`}>今日加班</div>
+                    <div className="font-ledger-num text-[14px] font-semibold mt-0.5">
+                      {bankFormatDuration(todayOvertime)}
+                    </div>
+                  </div>
+                  <div className={`rounded-xl px-2.5 py-2 ${themeClasses.subtleBg}`}>
+                    <div className={`text-[10px] ${themeClasses.sub}`}>本月累计</div>
+                    <div className="font-ledger-num text-[14px] font-semibold mt-0.5 truncate">
+                      {bankFormatMoney(monthTotals.amount, 2, maskMode)}
+                    </div>
+                  </div>
+                  <div className={`rounded-xl px-2.5 py-2 ${themeClasses.subtleBg}`}>
+                    <div className={`text-[10px] ${themeClasses.sub}`}>成长等级</div>
+                    <div className="text-[13px] font-semibold mt-0.5 truncate">
+                      Lv.{growth.level} {growth.title}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Ledger Footer & Sign-Off Seal CTA */}
+                <div className="mt-3.5 flex items-center justify-between gap-2">
+                  <span className={`font-ledger-mono text-[10px] ${themeClasses.muted}`}>
+                    {bank.settings.calculationMode === 'days' ? 'MODE · 计薪日' : 'MODE · 月工时'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleSignOff}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${themeClasses.signOffBtn}`}
+                  >
+                    <Stamp size={13} /> 今日收工 · 签章
+                  </button>
+                </div>
+              </section>
+
+              {/* Compact Next-Milestone Card (Click to expand all chips) */}
+              <section className={`rounded-2xl border px-3.5 py-2.5 ${themeClasses.card}`}>
                 <button
                   type="button"
-                  onClick={handleSignOff}
-                  className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-600 to-rose-600 hover:from-amber-500 hover:to-rose-500 text-white text-xs font-semibold shadow-sm flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => setGoalsExpanded(prev => !prev)}
+                  className="w-full text-left cursor-pointer space-y-1.5"
                 >
-                  <Stamp size={13} /> 今日收工 · 签章
-                </button>
-              </div>
-            </section>
-
-            {/* Milestone Goals Progress Card */}
-            <section className={`rounded-2xl border p-3.5 space-y-2.5 ${themeClasses.card}`}>
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-xs font-semibold flex items-center gap-1.5">
-                  <Target size={14} className="text-amber-400" />
-                  今日里程碑进度
-                  {goalProgress.isCustom && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 font-normal">
-                      自定义
-                    </span>
-                  )}
-                </h2>
-                <span className={`text-[11px] tabular-nums ${themeClasses.sub}`}>
-                  已解锁 {goalProgress.unlocked.length}/{goalProgress.goals.length}
-                </span>
-              </div>
-
-              {goalProgress.nextGoal ? (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span>
-                      下一目标：<strong>{goalProgress.nextGoal.name}</strong>
-                      <span className={`ml-1 font-mono ${themeClasses.sub}`}>
-                        (¥{goalProgress.nextGoal.value})
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0 text-xs">
+                      <Target size={13} className={`shrink-0 ${themeClasses.accentText}`} />
+                      {goalProgress.nextGoal ? (
+                        <span className="truncate">
+                          <span className={themeClasses.sub}>下一目标 </span>
+                          <strong>{goalProgress.nextGoal.name}</strong>
+                          <span className={`ml-1 font-ledger-mono text-[11px] ${themeClasses.sub}`}>
+                            ¥{goalProgress.nextGoal.value}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className={`font-medium flex items-center gap-1 ${themeClasses.accentText}`}>
+                          <Trophy size={13} /> 今日里程碑已全部解锁！
+                        </span>
+                      )}
+                    </div>
+                    <span className={`flex items-center gap-1 text-[10px] shrink-0 ${themeClasses.sub}`}>
+                      <span className="font-ledger-mono">
+                        {goalProgress.unlocked.length}/{goalProgress.goals.length}
                       </span>
-                    </span>
-                    <span className="tabular-nums font-medium">
-                      {goalProgress.percentToNext.toFixed(0)}%
+                      {goalsExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                     </span>
                   </div>
-                  <div className="h-2 rounded-full bg-slate-500/25 overflow-hidden">
+
+                  {goalProgress.nextGoal && (
+                    <div className="flex items-center gap-2.5">
+                      <div className={`flex-1 h-1.5 rounded-full overflow-hidden ${themeClasses.trackBg}`}>
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${themeClasses.barGoal}`}
+                          style={{ width: `${goalProgress.percentToNext}%` }}
+                        />
+                      </div>
+                      <span className={`font-ledger-mono text-[10px] shrink-0 ${themeClasses.sub}`}>
+                        差 {bankFormatMoney(goalProgress.remainingToNext, 2, maskMode)}
+                        {etaNextGoalText ? ` · ${etaNextGoalText}` : ''}
+                      </span>
+                    </div>
+                  )}
+                </button>
+
+                {goalsExpanded && (
+                  <div className={`mt-2.5 pt-2.5 border-t border-dashed flex flex-wrap gap-1.5 ${themeClasses.dashedDivider}`}>
+                    {goalProgress.goals.map(g => {
+                      const done = todayEarned >= g.value - 1e-6;
+                      return (
+                        <span
+                          key={`${g.name}-${g.value}`}
+                          className={`px-2 py-0.5 rounded-full text-[10px] flex items-center gap-1 border ${
+                            done ? themeClasses.positivePill + ' font-medium' : themeClasses.neutralPill
+                          }`}
+                        >
+                          {done && <CheckCircle2 size={10} />}
+                          <span>{g.name}</span>
+                          <span className="font-ledger-mono opacity-80">¥{g.value}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* Compact Manual Note Quick-Bar */}
+              <section className={`rounded-2xl border px-3.5 py-2.5 ${themeClasses.card}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNoteComposerOpen(prev => !prev)}
+                    className="flex items-center gap-1.5 text-xs font-medium cursor-pointer flex-1 text-left"
+                  >
+                    <FilePlus2 size={13} className={themeClasses.sub} />
+                    <span>手动补记（会议 / 外出）</span>
+                    {manualEntries.length > 0 && (
+                      <span
+                        className={`font-ledger-mono text-[10px] px-1.5 py-0.5 rounded-full border ${themeClasses.neutralPill}`}
+                      >
+                        {manualEntries.length} 笔
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNoteComposerOpen(prev => !prev)}
+                    className={`px-2 py-0.5 rounded-lg text-[11px] flex items-center gap-0.5 cursor-pointer transition ${themeClasses.btn}`}
+                  >
+                    {noteComposerOpen ? (
+                      <>
+                        收起 <ChevronUp size={12} />
+                      </>
+                    ) : (
+                      <>
+                        <Plus size={12} /> 记一笔
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {noteComposerOpen && (
+                  <div className={`mt-2.5 pt-2.5 border-t border-dashed flex gap-1.5 ${themeClasses.dashedDivider}`}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={1440}
+                      value={noteMinutes}
+                      onChange={e => setNoteMinutes(e.target.value)}
+                      className={`w-16 px-2 py-1.5 rounded-lg border text-xs font-ledger-mono ${themeClasses.input}`}
+                      placeholder="分钟"
+                    />
+                    <input
+                      type="text"
+                      value={noteText}
+                      onChange={e => setNoteText(e.target.value)}
+                      onKeyDown={e => e.key === 'Enter' && addManualNote()}
+                      className={`flex-1 px-2.5 py-1.5 rounded-lg border text-xs ${themeClasses.input}`}
+                      placeholder="如：现场盘点 / 客户访谈（不计金额）"
+                    />
+                    <button
+                      type="button"
+                      onClick={addManualNote}
+                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1 cursor-pointer shrink-0 transition ${themeClasses.primaryBtn}`}
+                    >
+                      保存
+                    </button>
+                  </div>
+                )}
+
+                {manualEntries.length > 0 && (
+                  <ul className={`mt-2 pt-2 border-t border-dashed space-y-1 ${themeClasses.dashedDivider}`}>
+                    {manualEntries.map((item, idx) => (
+                      <li
+                        key={item.id ?? idx}
+                        className={`text-[11px] flex items-center justify-between gap-2 px-2 py-1 rounded-lg ${themeClasses.subtleBg}`}
+                      >
+                        <span className="truncate">
+                          {item.time && (
+                            <span className={`font-ledger-mono mr-1.5 ${themeClasses.muted}`}>
+                              {item.time}
+                            </span>
+                          )}
+                          {item.note}
+                        </span>
+                        <span className="flex items-center gap-2 shrink-0">
+                          <span className={`font-ledger-mono text-[10px] ${themeClasses.sub}`}>
+                            {item.minutes}m
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => removeManualNote(item.id, idx)}
+                            className={`cursor-pointer opacity-75 hover:opacity-100 ${themeClasses.stampText}`}
+                            title="删除备注"
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <p className={`text-[10px] text-center pt-0.5 ${themeClasses.muted}`}>
+                * 参考金额按设置折算，非实际工资；加班仅计入投入与成长经验。
+              </p>
+            </>
+          )}
+
+          {tab === 'growth' && (
+            <div className="space-y-3">
+              {/* Growth Passport Hero Card */}
+              <section className={`rounded-2xl border p-4 space-y-3.5 ${themeClasses.heroCard}`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-amber-400 transition-all duration-300"
-                      style={{ width: `${goalProgress.percentToNext}%` }}
+                      className={`font-ledger-mono text-[10px] tracking-[0.18em] uppercase flex items-center gap-1.5 ${themeClasses.accentText}`}
+                    >
+                      <Sparkles size={11} /> GROWTH PASSPORT
+                    </div>
+                    <div className="flex items-baseline gap-2 mt-1">
+                      <span className="font-ledger-num text-2xl font-bold tracking-tight">
+                        Lv.{growth.level}
+                      </span>
+                      <span className="font-ledger-serif text-lg font-bold tracking-wide">
+                        {growth.title}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Mini Seal Stamp for Total EXP */}
+                  <div
+                    className={`rounded-xl border px-3 py-1.5 text-right ${themeClasses.accentSoft}`}
+                  >
+                    <div className="font-ledger-mono text-[9px] tracking-wider uppercase opacity-80">
+                      TOTAL EXP
+                    </div>
+                    <div className="font-ledger-num text-base font-bold leading-tight">
+                      {growth.totalExp.toFixed(1)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* EXP Progress Rail */}
+                <div>
+                  <div className="flex justify-between text-[11px] mb-1.5">
+                    <span className={themeClasses.sub}>
+                      下一职级 Lv.{growth.nextLevel}（{growth.nextTitle}）· 还差{' '}
+                      <span className="font-ledger-mono font-medium">
+                        {growth.remainingExp.toFixed(1)} EXP
+                      </span>
+                    </span>
+                    <span className="font-ledger-mono font-semibold">
+                      {growth.percent.toFixed(1)}%
+                    </span>
+                  </div>
+                  <div className={`h-2 rounded-full overflow-hidden ${themeClasses.trackBg}`}>
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${themeClasses.barOvertime}`}
+                      style={{ width: `${Math.max(2, growth.percent)}%` }}
                     />
                   </div>
-                  <div className={`text-[11px] ${themeClasses.sub}`}>
-                    还差 {bankFormatMoney(goalProgress.remainingToNext, 2, maskMode)}
-                    {etaNextGoalText ? `（约 ${etaNextGoalText}）` : ''}
+                </div>
+
+                <div className={`border-t border-dashed ${themeClasses.dashedDivider}`} />
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
+                    <div className={`text-[11px] ${themeClasses.sub}`}>累计加班时长</div>
+                    <div className="font-ledger-num text-lg font-bold mt-0.5">
+                      {(totalOvertime / 3600).toFixed(2)}h
+                    </div>
+                    <div className={`text-[10px] mt-0.5 ${themeClasses.muted}`}>
+                      折合参考调休 {compLeaveDays} 天
+                    </div>
+                  </div>
+                  <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
+                    <div className={`text-[11px] ${themeClasses.sub}`}>今日勤奋分位</div>
+                    <div className="font-ledger-num text-lg font-bold mt-0.5">
+                      超 {diligence}% 同行
+                    </div>
+                    <div className={`text-[10px] mt-0.5 ${themeClasses.muted}`}>
+                      {bankRestReminder(bank.settings) > 0
+                        ? `距护眼提醒 ${Math.max(
+                            0,
+                            Math.round(bankRestReminder(bank.settings) * 60 - restSeconds),
+                          )}s`
+                        : '护眼休息提醒未开启'}
+                    </div>
                   </div>
                 </div>
-              ) : (
-                <div className="text-xs text-emerald-400 font-medium flex items-center gap-1.5">
-                  <Trophy size={14} /> 今日全部里程碑目标均已达成！
-                </div>
-              )}
+              </section>
 
-              {/* Goal Chips */}
-              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                {goalProgress.goals.map(g => {
-                  const done = todayEarned >= g.value - 1e-6;
-                  return (
-                    <span
-                      key={`${g.name}-${g.value}`}
-                      className={`px-2 py-0.5 rounded-full text-[10px] flex items-center gap-1 border ${
-                        done
-                          ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-300 font-medium'
-                          : `${themeClasses.subtleBg} ${themeClasses.border} ${themeClasses.sub}`
-                      }`}
-                    >
-                      {done && <CheckCircle2 size={10} />}
-                      <span>{g.name}</span>
-                      <span className="font-mono opacity-80">¥{g.value}</span>
-                    </span>
-                  );
-                })}
-              </div>
-            </section>
-
-            {/* Manual Note */}
-            <section className={`rounded-2xl border p-3.5 ${themeClasses.card}`}>
-              <div className="flex items-center justify-between mb-2">
-                <h2 className="text-xs font-semibold">手动补记（会议/外出备注，独立于活跃工时）</h2>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="number"
-                  min={0}
-                  max={1440}
-                  value={noteMinutes}
-                  onChange={e => setNoteMinutes(e.target.value)}
-                  className={`w-16 px-2 py-1.5 rounded-lg border text-xs ${themeClasses.input}`}
-                  placeholder="分钟"
-                />
-                <input
-                  type="text"
-                  value={noteText}
-                  onChange={e => setNoteText(e.target.value)}
-                  onKeyDown={e => e.key === 'Enter' && addManualNote()}
-                  className={`flex-1 px-2.5 py-1.5 rounded-lg border text-xs ${themeClasses.input}`}
-                  placeholder="如：现场盘点 / 客户访谈"
-                />
-                <button
-                  type="button"
-                  onClick={addManualNote}
-                  className="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  <Plus size={13} /> 记一笔
-                </button>
-              </div>
-              {(todayDay.manualEntries?.length ?? 0) > 0 && (
-                <ul className="mt-2.5 space-y-1">
-                  {todayDay.manualEntries!.map((item, idx) => (
-                    <li
-                      key={item.id ?? idx}
-                      className={`text-xs flex items-center justify-between gap-2 px-2 py-1 rounded ${themeClasses.subtleBg} ${themeClasses.sub}`}
-                    >
-                      <span className="truncate">
-                        {item.time ? `[${item.time}] ` : ''}
-                        {item.note}
-                      </span>
-                      <span className="flex items-center gap-2 shrink-0">
-                        <span className="font-mono">{item.minutes} 分钟</span>
-                        <button
-                          type="button"
-                          onClick={() => removeManualNote(item.id, idx)}
-                          className="text-rose-400/80 hover:text-rose-400 cursor-pointer"
-                          title="删除备注"
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-
-            <p className={`text-[11px] text-center ${themeClasses.sub}`}>
-              * 显示金额为按设置折算的参考值，不是实际工资；加班只记录投入与成长，不虚增金额。
-            </p>
-          </>
-        )}
-
-        {tab === 'growth' && (
-          <div className="space-y-3">
-            <section className={`rounded-2xl border p-4 space-y-4 ${themeClasses.card}`}>
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-xs text-amber-400 font-semibold flex items-center gap-1">
-                    <Sparkles size={13} /> 工时成长档案
-                  </div>
-                  <div className="text-2xl font-bold mt-0.5">
-                    Lv.{growth.level} · {growth.title}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className={`text-xs ${themeClasses.sub}`}>总成长经验</div>
-                  <div className="text-lg font-bold tabular-nums">
-                    {growth.totalExp.toFixed(1)} EXP
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div className="flex justify-between text-xs mb-1">
-                  <span className={themeClasses.sub}>
-                    距下一级 Lv.{growth.nextLevel}（{growth.nextTitle}）还差{' '}
-                    {growth.remainingExp.toFixed(1)} EXP
+              {/* Historical Overtime Benchmarks */}
+              <section className={`rounded-2xl border p-4 space-y-2.5 ${themeClasses.card}`}>
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-semibold flex items-center gap-1.5">
+                    <Trophy size={13} className={themeClasses.accentText} /> 历史加班印记
+                  </h3>
+                  <span className={`font-ledger-mono text-[10px] ${themeClasses.muted}`}>
+                    BENCHMARKS
                   </span>
-                  <span className="tabular-nums">{growth.percent.toFixed(1)}%</span>
                 </div>
-                <div className="h-2.5 rounded-full bg-slate-500/25 overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-amber-500 to-rose-500 transition-all"
-                    style={{ width: `${growth.percent}%` }}
-                  />
-                </div>
-              </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
-                  <div className={`text-xs ${themeClasses.sub}`}>累计加班时长</div>
-                  <div className="text-lg font-bold tabular-nums mt-0.5">
-                    {(totalOvertime / 3600).toFixed(2)} 小时
+                {growthHistory.beatsMonthRecord && (
+                  <div className={`px-3 py-2 rounded-xl border text-xs font-medium ${themeClasses.warnPill}`}>
+                    今日加班已刷新本月单日最高记录（原纪录{' '}
+                    <span className="font-ledger-mono">
+                      {bankFormatDuration(growthHistory.monthBestPriorSeconds)}
+                    </span>
+                    ），记得早点收工休息。
                   </div>
-                  <div className={`text-[11px] mt-0.5 ${themeClasses.sub}`}>
-                    折合参考调休 {compLeaveDays} 天
+                )}
+                {growthHistory.beatsRecentAvg && (
+                  <div className={`px-3 py-2 rounded-xl border text-xs font-medium ${themeClasses.infoPill}`}>
+                    今日加班高于近 30 天加班日均值（
+                    <span className="font-ledger-mono">
+                      {bankFormatDuration(growthHistory.avg30OvertimeSeconds)}
+                    </span>
+                    ），注意劳逸结合。
                   </div>
-                </div>
-                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
-                  <div className={`text-xs ${themeClasses.sub}`}>今日勤奋分位</div>
-                  <div className="text-lg font-bold tabular-nums mt-0.5">
-                    超过 {diligence}% 同行
-                  </div>
-                  <div className={`text-[11px] mt-0.5 ${themeClasses.sub}`}>
-                    {bankRestReminder(bank.settings) > 0
-                      ? `距下次护眼提醒 ${Math.max(
-                          0,
-                          Math.round(bankRestReminder(bank.settings) * 60 - restSeconds),
-                        )}s`
-                      : '护眼休息提醒未开启'}
-                  </div>
-                </div>
-              </div>
-            </section>
+                )}
 
-            {/* Month Record / 30-Day Average Comparison Callouts */}
-            <section className={`rounded-2xl border p-4 space-y-2.5 ${themeClasses.card}`}>
-              <h3 className="text-xs font-semibold flex items-center gap-1.5">
-                <Trophy size={14} className="text-amber-400" /> 历史加班对比
-              </h3>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
+                    <div className={`text-[11px] ${themeClasses.sub}`}>本月此前单日最高</div>
+                    <div className="font-ledger-num text-base font-bold mt-1">
+                      {growthHistory.hasPriorMonthOvertime
+                        ? bankFormatDuration(growthHistory.monthBestPriorSeconds)
+                        : '暂无记录'}
+                    </div>
+                  </div>
+                  <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
+                    <div className={`text-[11px] ${themeClasses.sub}`}>
+                      近 30 天日均（{growthHistory.avg30Days} 天）
+                    </div>
+                    <div className="font-ledger-num text-base font-bold mt-1">
+                      {growthHistory.avg30Days > 0
+                        ? bankFormatDuration(growthHistory.avg30OvertimeSeconds)
+                        : '暂无记录'}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
 
-              {growthHistory.beatsMonthRecord && (
-                <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-400/40 text-xs text-amber-200 font-medium">
-                  今日加班已刷新本月单日最高记录（原纪录{' '}
-                  {bankFormatDuration(growthHistory.monthBestPriorSeconds)}），记得早点收工休息！
-                </div>
-              )}
-              {growthHistory.beatsRecentAvg && (
-                <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/40 text-xs text-sky-200 font-medium">
-                  今日加班高于近 30 天加班日均值（
-                  {bankFormatDuration(growthHistory.avg30OvertimeSeconds)}），注意劳逸结合！
-                </div>
-              )}
+          {tab === 'history' && (
+            <HistoryTab
+              days={bank.days}
+              todayKey={todayKey}
+              maskMode={maskMode}
+              themeClasses={themeClasses}
+              onExportCsv={() => void handleExportCsv()}
+              onExportJson={() => void handleExportJson()}
+            />
+          )}
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
-                  <div className={themeClasses.sub}>本月此前单日最高加班</div>
-                  <div className="text-base font-bold tabular-nums mt-1">
-                    {growthHistory.hasPriorMonthOvertime
-                      ? bankFormatDuration(growthHistory.monthBestPriorSeconds)
-                      : '暂无记录'}
-                  </div>
-                </div>
-                <div className={`rounded-xl p-3 ${themeClasses.subtleBg}`}>
-                  <div className={themeClasses.sub}>
-                    近 30 天加班日均（{growthHistory.avg30Days} 天）
-                  </div>
-                  <div className="text-base font-bold tabular-nums mt-1">
-                    {growthHistory.avg30Days > 0
-                      ? bankFormatDuration(growthHistory.avg30OvertimeSeconds)
-                      : '暂无记录'}
-                  </div>
-                </div>
-              </div>
-            </section>
+          {tab === 'settings' && (
+            <SettingsTab
+              settings={bank.settings}
+              todayKey={todayKey}
+              themeClasses={themeClasses}
+              petVisible={petVisible}
+              autoLaunch={autoLaunch}
+              customPetImage={customPetImage}
+              ledgerPath={ledgerPath}
+              onUpdateSettings={updateSettings}
+              onTogglePetVisible={visible => {
+                setPetVisible(visible);
+                void invoke('set_pet_visible', { visible }).catch(() => {});
+              }}
+              onToggleAutoLaunch={enabled => void handleToggleAutoLaunch(enabled)}
+              onImportCustomPetImage={() => void handleImportCustomPetImage()}
+              onClearCustomPetImage={() => void handleClearCustomPetImage()}
+              onOpenDataDir={() => void invoke('open_data_dir').catch(() => {})}
+            />
+          )}
+        </main>
+
+        {/* Floating Toast */}
+        {statusNotice && (
+          <div
+            className={`relative z-20 mx-3.5 mb-2 px-3 py-1.5 rounded-xl text-xs text-center shadow-md ${themeClasses.toastBg}`}
+          >
+            {statusNotice}
           </div>
         )}
 
-        {tab === 'history' && (
-          <HistoryTab
-            days={bank.days}
-            todayKey={todayKey}
-            maskMode={maskMode}
-            themeClasses={themeClasses}
-            onExportCsv={() => void handleExportCsv()}
-            onExportJson={() => void handleExportJson()}
-          />
-        )}
+        {/* Bottom Tab Bar (4 Balanced 2-Character Labels) */}
+        <nav className={`relative z-10 grid grid-cols-4 border-t ${themeClasses.border} ${themeClasses.navBg}`}>
+          {(
+            [
+              ['today', '今日', Clock],
+              ['growth', '成长', Award],
+              ['history', '账本', BookOpen],
+              ['settings', '设置', Settings],
+            ] as const
+          ).map(([id, label, Icon]) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`relative py-2.5 flex flex-col items-center gap-0.5 text-[11px] cursor-pointer transition ${
+                  active ? `${themeClasses.accent} font-semibold` : themeClasses.sub
+                }`}
+              >
+                {active && (
+                  <span className="absolute top-0 left-1/2 -translate-x-1/2 w-7 h-[2px] rounded-full bg-current" />
+                )}
+                <Icon size={15} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
-        {tab === 'settings' && (
-          <SettingsTab
-            settings={bank.settings}
-            todayKey={todayKey}
-            themeClasses={themeClasses}
-            petVisible={petVisible}
-            autoLaunch={autoLaunch}
-            customPetImage={customPetImage}
-            ledgerPath={ledgerPath}
-            onUpdateSettings={updateSettings}
-            onTogglePetVisible={visible => {
-              setPetVisible(visible);
-              void invoke('set_pet_visible', { visible }).catch(() => {});
-            }}
-            onToggleAutoLaunch={enabled => void handleToggleAutoLaunch(enabled)}
-            onImportCustomPetImage={() => void handleImportCustomPetImage()}
-            onClearCustomPetImage={() => void handleClearCustomPetImage()}
-            onOpenDataDir={() => void invoke('open_data_dir').catch(() => {})}
-          />
-        )}
-      </main>
-
-      {/* Toast */}
-      {statusNotice && (
-        <div className="mx-3.5 mb-2 px-3 py-1.5 rounded-lg bg-sky-600/95 text-white text-xs text-center shadow">
-          {statusNotice}
-        </div>
-      )}
-
-      {/* Bottom Tab Bar */}
-      <nav className={`grid grid-cols-4 border-t ${themeClasses.border} ${themeClasses.subtleBg}`}>
-        {(
-          [
-            ['today', '今日', Activity],
-            ['growth', '成长', Award],
-            ['history', '每天都算数', Calendar],
-            ['settings', '设置', Settings],
-          ] as const
-        ).map(([id, label, Icon]) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className={`py-2.5 flex flex-col items-center gap-0.5 text-[11px] cursor-pointer transition ${
-              tab === id ? `${themeClasses.accent} font-semibold` : themeClasses.sub
-            }`}
-          >
-            <Icon size={15} />
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
-
-      {/* Celebratory Daily Sign-Off Receipt Modal */}
-      <ReceiptModal
-        open={receiptOpen}
-        dateKey={todayKey}
-        day={todayDay}
-        monthAmount={monthTotals.amount}
-        maskMode={maskMode}
-        theme={theme}
-        storageWarning={Boolean(fatalError)}
-        onClose={() => setReceiptOpen(false)}
-      />
+        {/* Celebratory Daily Sign-Off Receipt Modal */}
+        <ReceiptModal
+          open={receiptOpen}
+          dateKey={todayKey}
+          day={todayDay}
+          monthAmount={monthTotals.amount}
+          maskMode={maskMode}
+          theme={theme}
+          motionEnabled={motionEnabled}
+          storageWarning={Boolean(fatalError)}
+          onClose={() => setReceiptOpen(false)}
+        />
+      </div>
     </div>
   );
 };
