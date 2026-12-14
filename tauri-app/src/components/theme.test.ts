@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   THEME_META,
   getPetThemeTokens,
+  getProgressBarClass,
+  getSeasonBarClass,
   getThemeBackgroundStyle,
   getThemeTokens,
   resolveSkinAvatarSrc,
@@ -48,5 +50,12 @@ describe('theme & skin asset resolvers', () => {
       expect(pet.bubbleTail.length).toBeGreaterThan(0);
       expect(bg).toBeTruthy();
     }
+  });
+
+  it('returns ink-calibrated high-contrast bar gradients on light cream paper', () => {
+    expect(getProgressBarClass('ocean', false, true)).toContain('#2c5c7d');
+    expect(getProgressBarClass('ocean', false, false)).toContain('sky-500');
+    expect(getSeasonBarClass('silver', true)).toContain('#5f6f82');
+    expect(getSeasonBarClass('silver', false)).toContain('slate-300');
   });
 });

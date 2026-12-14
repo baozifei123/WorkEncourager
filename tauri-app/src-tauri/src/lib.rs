@@ -425,14 +425,26 @@ fn get_pet_position(app: AppHandle) -> Option<WindowPos> {
     Some(WindowPos { x: pos.x, y: pos.y })
 }
 
+fn monitor_for_window(win: &WebviewWindow) -> Option<tauri::Monitor> {
+    win.current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.primary_monitor().ok().flatten())
+}
+
 #[tauri::command]
 fn position_pet_window(app: AppHandle, x: i32, y: i32) {
     if let Some(win) = app.get_webview_window("pet") {
-        let (clamped_x, clamped_y) = if let Ok(Some(mon)) = win.primary_monitor() {
+        let (clamped_x, clamped_y) = if let Some(mon) = monitor_for_window(&win) {
             let area = mon.work_area();
             let pet_size = win.outer_size().ok();
-            let pet_w = pet_size.map(|s| s.width as i32).unwrap_or(200);
-            let pet_h = pet_size.map(|s| s.height as i32).unwrap_or(235);
+            let scale = mon.scale_factor();
+            let pet_w = pet_size
+                .map(|s| s.width as i32)
+                .unwrap_or((224.0 * scale).round() as i32);
+            let pet_h = pet_size
+                .map(|s| s.height as i32)
+                .unwrap_or((265.0 * scale).round() as i32);
             let min_x = area.position.x;
             let min_y = area.position.y;
             let max_x = (area.position.x + area.size.width as i32 - pet_w).max(min_x);
@@ -454,11 +466,11 @@ fn snap_main_near_pet(app: AppHandle) {
         return;
     };
 
-    let (Ok(pet_pos), Ok(pet_size), Ok(main_size), Ok(Some(mon))) = (
+    let (Ok(pet_pos), Ok(pet_size), Ok(main_size), Some(mon)) = (
         pet_win.outer_position(),
         pet_win.outer_size(),
         main_win.outer_size(),
-        main_win.primary_monitor(),
+        monitor_for_window(&pet_win),
     ) else {
         return;
     };
@@ -644,7 +656,7 @@ fn resize_pet_anchored(app: &AppHandle, scale: f64, expanded: bool) {
     let target_w = if expanded {
         (224.0 * clamped).max(264.0)
     } else {
-        224.0 * clamped
+        (224.0 * clamped).max(204.0)
     };
     let target_h = if expanded {
         265.0 * clamped + 128.0
@@ -654,11 +666,11 @@ fn resize_pet_anchored(app: &AppHandle, scale: f64, expanded: bool) {
 
     let _ = win.set_size(LogicalSize::new(target_w, target_h));
 
-    if let (Some(op), Some(os), Ok(ns), Ok(Some(mon))) = (
+    if let (Some(op), Some(os), Ok(ns), Some(mon)) = (
         old_pos,
         old_size,
         win.outer_size(),
-        win.primary_monitor(),
+        monitor_for_window(&win),
     ) {
         let area = mon.work_area();
         let min_x = area.position.x;
@@ -680,7 +692,7 @@ fn check_pet_edge_dock(app: AppHandle) -> Option<String> {
     let win = app.get_webview_window("pet")?;
     let pos = win.outer_position().ok()?;
     let size = win.outer_size().ok()?;
-    let mon = win.primary_monitor().ok()??;
+    let mon = monitor_for_window(&win)?;
     let area = mon.work_area();
     let threshold = (28.0 * mon.scale_factor()).round() as i32;
     let left_edge = area.position.x;
@@ -700,8 +712,8 @@ fn set_pet_edge_tucked(app: AppHandle, side: String, tucked: bool) {
     let Some(win) = app.get_webview_window("pet") else {
         return;
     };
-    let (Ok(pos), Ok(size), Ok(Some(mon))) =
-        (win.outer_position(), win.outer_size(), win.primary_monitor())
+    let (Ok(pos), Ok(size), Some(mon)) =
+        (win.outer_position(), win.outer_size(), monitor_for_window(&win))
     else {
         return;
     };
@@ -777,6 +789,7 @@ pub struct PetMenuState {
     pub tracking: bool,
     pub skin: String,
     pub has_custom_skin: bool,
+    pub theme: Option<String>,
     pub pet_scale: f64,
     pub mini_mode: String,
     pub pet_edge_hide: bool,
@@ -852,6 +865,17 @@ fn show_pet_context_menu(
     )
     .map_err(|e| e.to_string())?;
 
+    // Theme submenu
+    let cur_theme = state.theme.as_deref().unwrap_or("deep");
+    let theme_deep = CheckMenuItem::with_id(&app, "pet_theme_deep", "深海存折", true, cur_theme == "deep", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let theme_cream = CheckMenuItem::with_id(&app, "pet_theme_cream", "围裙纸", true, cur_theme == "cream", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let theme_glass = CheckMenuItem::with_id(&app, "pet_theme_glass", "海雾玻璃", true, cur_theme == "glass", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let theme_sub = Submenu::with_items(&app, "切换主题", true, &[&theme_deep, &theme_cream, &theme_glass])
+        .map_err(|e| e.to_string())?;
+
     // Scale submenu
     let scale_80 = CheckMenuItem::with_id(&app, "pet_scale_0.8", "小巧（80%）", true, (state.pet_scale - 0.8).abs() < 0.05, None::<&str>)
         .map_err(|e| e.to_string())?;
@@ -892,6 +916,7 @@ fn show_pet_context_menu(
             &interact_sub,
             &sprint_sub,
             &skin_sub,
+            &theme_sub,
             &scale_sub,
             &mini_sub,
             &edge_hide,
@@ -951,12 +976,18 @@ pub fn run() {
                 show_main_window(app.handle().clone());
             }
 
-            // Place pet window near bottom-right of primary monitor on first launch
+            // Place pet window near bottom-right of primary monitor on first launch (DPI-aware)
             if let Some(pet) = app.get_webview_window("pet") {
-                if let Ok(Some(mon)) = pet.primary_monitor() {
+                if let Some(mon) = monitor_for_window(&pet) {
                     let area = mon.work_area();
-                    let x = (area.position.x + area.size.width as i32 - 240).max(area.position.x + 24);
-                    let y = (area.position.y + area.size.height as i32 - 285).max(area.position.y + 24);
+                    let scale = mon.scale_factor();
+                    let pet_w = (224.0 * scale).round() as i32;
+                    let pet_h = (265.0 * scale).round() as i32;
+                    let margin = (18.0 * scale).round() as i32;
+                    let x = (area.position.x + area.size.width as i32 - pet_w - margin)
+                        .max(area.position.x + margin);
+                    let y = (area.position.y + area.size.height as i32 - pet_h - margin)
+                        .max(area.position.y + margin);
                     let _ = pet.set_position(PhysicalPosition::new(x, y));
                 }
             }
@@ -1050,6 +1081,8 @@ pub fn run() {
                 _ => {
                     if let Some(skin) = id.strip_prefix("pet_skin_") {
                         let _ = handle.emit("workbank:pet-action", format!("set-skin:{skin}"));
+                    } else if let Some(theme) = id.strip_prefix("pet_theme_") {
+                        let _ = handle.emit("workbank:pet-action", format!("set-theme:{theme}"));
                     } else if let Some(scale) = id.strip_prefix("pet_scale_") {
                         let _ = handle.emit("workbank:pet-action", format!("set-scale:{scale}"));
                     } else if let Some(mode) = id.strip_prefix("pet_mini_") {

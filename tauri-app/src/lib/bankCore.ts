@@ -1399,18 +1399,31 @@ export function bankMergeLedgers(
     if (!cur) {
       nextDays[k] = inc;
       addedDays++;
-    } else if (inc.activeSeconds > cur.activeSeconds + 0.5) {
+    } else {
       const mergedNotes = [...(cur.manualEntries ?? [])];
       const existingKeys = new Set(mergedNotes.map(n => `${n.time ?? ''}|${n.minutes}|${n.note}`));
+      let addedNote = false;
       for (const n of inc.manualEntries ?? []) {
         const sig = `${n.time ?? ''}|${n.minutes}|${n.note}`;
-        if (!existingKeys.has(sig)) mergedNotes.push(n);
+        if (!existingKeys.has(sig)) {
+          existingKeys.add(sig);
+          mergedNotes.push(n);
+          addedNote = true;
+        }
       }
-      nextDays[k] = {
-        ...inc,
-        manualEntries: mergedNotes.length > 0 ? mergedNotes : undefined,
-      };
-      updatedDays++;
+      if (inc.activeSeconds > cur.activeSeconds + 0.5) {
+        nextDays[k] = {
+          ...inc,
+          manualEntries: mergedNotes.length > 0 ? mergedNotes : undefined,
+        };
+        updatedDays++;
+      } else if (addedNote) {
+        nextDays[k] = {
+          ...cur,
+          manualEntries: mergedNotes,
+        };
+        updatedDays++;
+      }
     }
   }
 

@@ -8,14 +8,13 @@ import {
   HEADPAT_QUOTES,
   MaskMode,
   MiniMode,
-  PROGRESS_GLOWS,
   PetSkinId,
   ProgressGlowId,
   RAPID_POKE_QUOTES,
   ThemeMode,
   bankDrawFortune,
 } from '../lib/bankCore';
-import { getPetThemeTokens, resolveSkinPoseSrc } from '../components/theme';
+import { getPetThemeTokens, getProgressBarClass, resolveSkinPoseSrc } from '../components/theme';
 
 export interface PetReminder {
   kind: 'rest' | 'endTime' | 'overtime2h';
@@ -548,6 +547,7 @@ export const PetWindow: React.FC = () => {
         tracking: cur.tracking,
         skin: cur.skin ?? 'default',
         has_custom_skin: Boolean(cur.customImage),
+        theme: cur.theme ?? 'deep',
         pet_scale: cur.petScale === 0.8 || cur.petScale === 1.25 ? cur.petScale : 1,
         mini_mode: mode,
         pet_edge_hide: Boolean(cur.petEdgeHide),
@@ -593,12 +593,39 @@ export const PetWindow: React.FC = () => {
     ? Math.max(4, Math.min(100, Math.round(snap.levelProgress ?? 0)))
     : Math.max(0, Math.min(100, Math.round(snap.progress ?? 0)));
 
-  const glowSpec = PROGRESS_GLOWS[snap.progressGlow ?? 'ocean'] || PROGRESS_GLOWS.ocean;
-  const railGradient = isOvertime
-    ? glowSpec.overtimeBarClass
-    : isRunningActive
-      ? glowSpec.normalBarClass
-      : petTheme.railIdle;
+  const railGradient = isRunningActive
+    ? getProgressBarClass(snap.progressGlow, isOvertime, isLight)
+    : petTheme.railIdle;
+
+  const tailPalette =
+    levelUpBubble
+      ? isLight
+        ? { fill: '#fbf0da', stroke: '#d59944' }
+        : themeMode === 'glass'
+          ? { fill: 'rgba(69, 26, 3, 0.90)', stroke: 'rgba(252, 211, 77, 0.65)' }
+          : { fill: '#2b1f10', stroke: 'rgba(234, 182, 101, 0.75)' }
+      : isLight
+        ? { fill: '#fffdf8', stroke: '#d8cab3' }
+        : themeMode === 'glass'
+          ? { fill: 'rgba(15, 23, 42, 0.82)', stroke: 'rgba(255, 255, 255, 0.24)' }
+          : { fill: '#142239', stroke: '#314a6f' };
+
+  const PointerTail = () => (
+    <svg
+      width="12"
+      height="6"
+      viewBox="0 0 12 6"
+      className="pointer-events-none absolute left-1/2 -translate-x-1/2 -bottom-[5.5px]"
+    >
+      <path d="M0 0 L6 5.5 L12 0 Z" fill={tailPalette.fill} />
+      <path
+        d="M0.5 0 L6 5.2 L11.5 0"
+        fill="none"
+        stroke={tailPalette.stroke}
+        strokeWidth="1"
+      />
+    </svg>
+  );
 
   const secondaryCardBtn = isLight
     ? 'bg-[#efe6d6] hover:bg-[#e5d8c2] text-[#2c2620]'
@@ -669,9 +696,7 @@ export const PetWindow: React.FC = () => {
                 </button>
               )}
             </div>
-            <span
-              className={`pointer-events-none absolute left-1/2 -translate-x-1/2 -bottom-[4.5px] w-2 h-2 rotate-45 border-r border-b ${petTheme.hoverCardTail}`}
-            />
+            <PointerTail />
           </div>
         ) : activeFortune ? (
           <div
@@ -716,9 +741,7 @@ export const PetWindow: React.FC = () => {
                 收下好运
               </button>
             </div>
-            <span
-              className={`pointer-events-none absolute left-1/2 -translate-x-1/2 -bottom-[4.5px] w-2 h-2 rotate-45 border-r border-b ${petTheme.hoverCardTail}`}
-            />
+            <PointerTail />
           </div>
         ) : showHoverSummary ? (
           <div
@@ -760,9 +783,7 @@ export const PetWindow: React.FC = () => {
             {snap.paydayText && (
               <div className={`truncate font-medium ${petTheme.hoverOvertime}`}>{snap.paydayText}</div>
             )}
-            <span
-              className={`pointer-events-none absolute left-1/2 -translate-x-1/2 -bottom-[4.5px] w-2 h-2 rotate-45 border-r border-b ${petTheme.hoverCardTail}`}
-            />
+            <PointerTail />
           </div>
         ) : (
           displayBubble && (
@@ -772,11 +793,7 @@ export const PetWindow: React.FC = () => {
               }`}
             >
               {displayBubble}
-              <span
-                className={`pointer-events-none absolute left-1/2 -translate-x-1/2 -bottom-[4.5px] w-2 h-2 rotate-45 border-r border-b ${
-                  levelUpBubble ? petTheme.bubbleLevelUpTail : petTheme.bubbleTail
-                }`}
-              />
+              <PointerTail />
             </div>
           )
         )}
@@ -857,9 +874,9 @@ export const PetWindow: React.FC = () => {
               isOvertime || snap.sprintActive ? petTheme.pillOvertime : petTheme.pill
             } ${sparkling && motionEnabled ? 'progress-sparkle' : ''}`}
           >
-            <div className={`pointer-events-none absolute bottom-0 inset-x-0 h-[2px] overflow-hidden ${petTheme.trackBg}`}>
+            <div className={`pointer-events-none absolute bottom-[1px] inset-x-3 h-[2px] rounded-full overflow-hidden ${petTheme.trackBg}`}>
               <div
-                className={`relative h-full transition-all duration-500 ${railGradient} ${
+                className={`relative h-full rounded-full transition-all duration-500 ${railGradient} ${
                   motionEnabled && isRunningActive ? 'progress-shimmer' : ''
                 } ${motionEnabled && isOvertime && isRunningActive ? 'progress-overtime-pulse' : ''}`}
                 style={{ width: `${railPct}%` }}

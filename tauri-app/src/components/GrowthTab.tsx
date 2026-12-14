@@ -6,13 +6,12 @@ import {
   CompLeaveEntry,
   CompLeaveSummary,
   GrowthHistoryContext,
-  PROGRESS_GLOWS,
   ProgressGlowId,
   SeasonProfile,
   TitleStyle,
   bankFormatDuration,
 } from '../lib/bankCore';
-import { ThemeTokens } from './theme';
+import { ThemeTokens, getProgressBarClass, getSeasonBarClass } from './theme';
 
 interface GrowthTabProps {
   career: CareerProfile;
@@ -55,8 +54,16 @@ export const GrowthTab: React.FC<GrowthTabProps> = ({
 }) => {
   const [compDaysInput, setCompDaysInput] = useState<string>('0.5');
   const [compNoteInput, setCompNoteInput] = useState<string>('');
-  const glowSpec = PROGRESS_GLOWS[progressGlow] || PROGRESS_GLOWS.ocean;
   const unlockedCount = achievements.filter(a => a.unlocked).length;
+  const careerBarClass = getProgressBarClass(progressGlow, false, themeClasses.isLight);
+  const seasonBarClass = getSeasonBarClass(currentSeason.tier.id, themeClasses.isLight);
+  const restRemSec = Math.max(0, Math.round(restReminderMinutes * 60 - restSeconds));
+  const restCountdownLabel =
+    restReminderMinutes <= 0
+      ? '护眼提醒未开启'
+      : restRemSec < 60
+        ? `距护眼提醒 ${restRemSec} 秒`
+        : `约 ${Math.ceil(restRemSec / 60)} 分钟后护眼提醒`;
 
   const submitCompLeave = (overrideDays?: number) => {
     const val = overrideDays ?? Number(compDaysInput);
@@ -120,7 +127,7 @@ export const GrowthTab: React.FC<GrowthTabProps> = ({
           </div>
           <div className={`h-2 rounded-full overflow-hidden ${themeClasses.trackBg}`}>
             <div
-              className={`h-full rounded-full transition-all duration-500 ${glowSpec.normalBarClass}`}
+              className={`h-full rounded-full transition-all duration-500 ${careerBarClass}`}
               style={{ width: `${Math.max(2, career.percent)}%` }}
             />
           </div>
@@ -149,9 +156,7 @@ export const GrowthTab: React.FC<GrowthTabProps> = ({
             <div className={`text-[10px] ${themeClasses.sub}`}>今日勤奋分位</div>
             <div className="font-ledger-num text-base font-bold mt-0.5">超 {diligence}% 同行</div>
             <div className={`text-[10px] mt-0.5 ${themeClasses.muted}`}>
-              {restReminderMinutes > 0
-                ? `距护眼提醒 ${Math.max(0, Math.round(restReminderMinutes * 60 - restSeconds))}s`
-                : '护眼提醒未开启'}
+              {restCountdownLabel}
             </div>
           </div>
         </div>
@@ -188,7 +193,7 @@ export const GrowthTab: React.FC<GrowthTabProps> = ({
           </div>
           <div className={`h-2 rounded-full overflow-hidden ${themeClasses.trackBg}`}>
             <div
-              className={`h-full rounded-full bg-gradient-to-r transition-all duration-500 ${currentSeason.tier.barClass}`}
+              className={`h-full rounded-full bg-gradient-to-r transition-all duration-500 ${seasonBarClass}`}
               style={{ width: `${Math.max(2, currentSeason.percent)}%` }}
             />
           </div>

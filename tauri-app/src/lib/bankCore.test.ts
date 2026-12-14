@@ -360,24 +360,38 @@ describe('bankCore', () => {
       expect(sum.remainingDays).toBeCloseTo(1.5, 6);
     });
 
-    it('merges incoming ledger smartly preserving longer day records and missing dates', () => {
+    it('merges incoming ledger smartly preserving longer day records, missing dates, and unique manual notes', () => {
       const cur = defaultBank();
       cur.days = {
         '2026-12-01': { activeSeconds: 3600, dayHours: 8, hourlyRate: 100 },
-        '2026-12-02': { activeSeconds: 7200, dayHours: 8, hourlyRate: 100 },
+        '2026-12-02': {
+          activeSeconds: 7200,
+          dayHours: 8,
+          hourlyRate: 100,
+          manualEntries: [{ time: '10:00', minutes: 30, note: '晨会' }],
+        },
       };
       const inc = {
         days: {
           '2026-12-01': { activeSeconds: 5400, dayHours: 8, hourlyRate: 100 }, // longer -> updates
-          '2026-12-02': { activeSeconds: 1800, dayHours: 8, hourlyRate: 100 }, // shorter -> kept existing
+          '2026-12-02': {
+            activeSeconds: 1800,
+            dayHours: 8,
+            hourlyRate: 100,
+            manualEntries: [
+              { time: '10:00', minutes: 30, note: '晨会' },
+              { time: '14:00', minutes: 45, note: '外勤盘点' },
+            ],
+          }, // shorter seconds, but new unique manual note is preserved!
           '2026-11-30': { activeSeconds: 3600, dayHours: 8, hourlyRate: 100 }, // new -> added
         },
       };
       const res = bankMergeLedgers(cur, inc, 'merge');
       expect(res.addedDays).toBe(1);
-      expect(res.updatedDays).toBe(1);
+      expect(res.updatedDays).toBe(2);
       expect(res.merged.days['2026-12-01'].activeSeconds).toBe(5400);
       expect(res.merged.days['2026-12-02'].activeSeconds).toBe(7200);
+      expect(res.merged.days['2026-12-02'].manualEntries?.length).toBe(2);
       expect(res.merged.days['2026-11-30'].activeSeconds).toBe(3600);
     });
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Check, Copy, Download, Stamp, X } from 'lucide-react';
 import {
@@ -183,6 +183,15 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const [copied, setCopied] = useState(false);
   const [savingPng, setSavingPng] = useState(false);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const todayEarned = bankDayAmount(day);
@@ -280,20 +289,20 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="关闭收工凭证"
-          className="relative z-10 absolute top-3 right-3 p-1 rounded-lg hover:bg-black/10 cursor-pointer transition"
+          className="absolute top-3 right-3 z-20 p-1 rounded-lg hover:bg-black/10 cursor-pointer transition"
         >
           <X size={15} />
         </button>
 
         {/* Celebratory Vermilion Circular Seal Stamp */}
         <div
-          className={`pointer-events-none absolute top-10 right-5 border-2 border-[#b9382c]/85 text-[#b9382c]/90 rounded-full w-[78px] h-[78px] flex flex-col items-center justify-center shadow-xs ${
+          className={`pointer-events-none absolute top-6 right-10 border-2 border-[#b9382c]/85 text-[#b9382c]/90 rounded-full w-[72px] h-[72px] flex flex-col items-center justify-center shadow-xs ${
             motionEnabled ? 'stamp-land' : '-rotate-12'
           }`}
         >
-          <div className="border border-dashed border-[#b9382c]/55 rounded-full w-[68px] h-[68px] flex flex-col items-center justify-center">
-            <Stamp size={13} className="mb-0.5" />
-            <span className="font-ledger-serif text-[12px] font-bold tracking-widest">已收工</span>
+          <div className="border border-dashed border-[#b9382c]/55 rounded-full w-[62px] h-[62px] flex flex-col items-center justify-center">
+            <Stamp size={12} className="mb-0.5" />
+            <span className="font-ledger-serif text-[11px] font-bold tracking-widest">已收工</span>
             <span className="font-ledger-mono text-[8px] opacity-85">{dateKey.slice(5)}</span>
           </div>
         </div>

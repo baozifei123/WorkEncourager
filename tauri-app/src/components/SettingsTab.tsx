@@ -240,7 +240,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 themeAlpha: { ...themeAlpha, [theme]: Number(e.target.value) },
               })
             }
-            className="w-full accent-amber-600 cursor-pointer"
+            className="w-full ledger-range"
           />
         </label>
       </section>
@@ -293,7 +293,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       className={
                         avatar.cropTop
                           ? 'w-full h-full object-cover object-top scale-125 translate-y-1'
-                          : 'w-full h-full object-contain p-1'
+                          : 'w-full h-full object-contain p-1.5 scale-105'
                       }
                     />
                   ) : (

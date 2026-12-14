@@ -31,7 +31,6 @@ import {
   DayRecord,
   MaskMode,
   PET_SKINS,
-  PROGRESS_GLOWS,
   PetSkinId,
   ThemeMode,
   WorkBank,
@@ -82,6 +81,8 @@ import { HistoryTab } from '../components/HistoryTab';
 import { ReceiptModal } from '../components/ReceiptModal';
 import { SettingsTab } from '../components/SettingsTab';
 import {
+  THEME_LABELS,
+  getProgressBarClass,
   getThemeBackgroundStyle,
   getThemeTokens,
   resolveSkinAvatarSrc,
@@ -189,6 +190,7 @@ export const MainPanel: React.FC = () => {
   const autoMaskTimerRef = useRef<number | null>(null);
   const celebrateBubbleRef = useRef<{ text: string; until: number }>({ text: '', until: 0 });
   const seenGoalsRef = useRef<{ day: string; count: number } | null>(null);
+  const ledgerLoadedRef = useRef<boolean>(false);
   const activeRef = useRef<boolean>(isActive);
   activeRef.current = isActive;
   const milestoneSeqRef = useRef<number>(0);
@@ -443,6 +445,7 @@ export const MainPanel: React.FC = () => {
               ? parsed.compLeaveEntries
               : [],
           };
+          seenGoalsRef.current = null;
           setBank(merged);
           setMaskMode(bankDefaultMaskMode(merged.settings));
           const savedScale = bankPetScale(merged.settings);
@@ -479,6 +482,8 @@ export const MainPanel: React.FC = () => {
           fatalRef.current = true;
           setFatalError(String(err));
         }
+      } finally {
+        ledgerLoadedRef.current = true;
       }
 
       try {
@@ -522,6 +527,12 @@ export const MainPanel: React.FC = () => {
         if (skin in PET_SKINS) {
           updateSettings({ petSkin: skin });
           showToast(`桌宠皮肤已切换：${PET_SKINS[skin].label}`);
+        }
+      } else if (action.startsWith('set-theme:')) {
+        const nextTheme = action.slice('set-theme:'.length) as ThemeMode;
+        if (nextTheme === 'deep' || nextTheme === 'cream' || nextTheme === 'glass') {
+          updateSettings({ theme: nextTheme });
+          showToast(`界面主题已切换：${THEME_LABELS[nextTheme]}`);
         }
       } else if (action.startsWith('set-scale:')) {
         const val = Number(action.slice('set-scale:'.length));
@@ -811,12 +822,13 @@ export const MainPanel: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [showToast, pushPetSnapshot, triggerBarSparkle]);
 
-  // Immediate zero-latency push to PetWindow on state/settings changes
+  // Immediate zero-latency push to PetWindow on state/settings changes (avoids double IPC on 1s tick)
   useEffect(() => {
-    pushPetSnapshot(bank, activeRef.current, Date.now());
+    pushPetSnapshot(bankRef.current, activeRef.current, Date.now());
   }, [
     maskMode,
     tracking,
+    signedOff,
     bank.settings.petSkin,
     bank.settings.miniMode,
     bank.settings.miniInfo,
@@ -826,12 +838,43 @@ export const MainPanel: React.FC = () => {
     bank.settings.petScale,
     bank.settings.petEdgeHide,
     bank.settings.paydayDay,
+    bank.settings.progressGlow,
+    bank.settings.titleStyle,
+    bank.settings.customGoals,
     petReminder,
     sprintEndsAt,
     customPetImage,
     pushPetSnapshot,
-    bank,
   ]);
+
+  // Global keyboard shortcuts (Ctrl+1..4 switch tabs, Ctrl+M cycle mask, Esc collapse drawers)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && !e.shiftKey) {
+        if (e.key === '1') {
+          e.preventDefault();
+          setTab('today');
+        } else if (e.key === '2') {
+          e.preventDefault();
+          setTab('growth');
+        } else if (e.key === '3') {
+          e.preventDefault();
+          setTab('history');
+        } else if (e.key === '4') {
+          e.preventDefault();
+          setTab('settings');
+        } else if (e.key.toLowerCase() === 'm') {
+          e.preventDefault();
+          setMaskMode(prev => bankNextMaskMode(prev));
+        }
+      } else if (e.key === 'Escape' && !receiptOpen) {
+        setGoalsExpanded(false);
+        setNoteComposerOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [receiptOpen]);
 
   const todayKey = bankDate(nowMs);
   const todayDay: DayRecord = useMemo(() => {
@@ -859,7 +902,6 @@ export const MainPanel: React.FC = () => {
   const totalOvertime = useMemo(() => bankTotalOvertimeSeconds(bank.days), [bank.days]);
   const titleStyle = bankTitleStyle(bank.settings);
   const progressGlow = bankProgressGlow(bank.settings);
-  const glowSpec = PROGRESS_GLOWS[progressGlow] || PROGRESS_GLOWS.ocean;
   const career = useMemo(() => bankCareerProfile(bank.days, titleStyle), [bank.days, titleStyle]);
   const allSeasons = useMemo(() => bankAllSeasons(bank.days, monthKey), [bank.days, monthKey]);
   const currentSeason = allSeasons.find(s => s.month === monthKey) ?? bankSeasonProfile(bank.days, monthKey);
@@ -890,8 +932,9 @@ export const MainPanel: React.FC = () => {
     [todayKey, bank.settings.paydayDay],
   );
 
-  // Celebrate newly unlocked milestone goals
+  // Celebrate newly unlocked milestone goals (skip initial load baseline)
   useEffect(() => {
+    if (!ledgerLoadedRef.current) return;
     const count = goalProgress.unlocked.length;
     const prev = seenGoalsRef.current;
     if (!prev || prev.day !== todayKey) {
@@ -904,14 +947,13 @@ export const MainPanel: React.FC = () => {
       milestoneSeqRef.current += 1;
       triggerBarSparkle();
       setGoalCelebration(msg);
-      showToast(msg);
       celebrateBubbleRef.current = { text: msg, until: Date.now() + 6500 };
       window.setTimeout(() => {
         setGoalCelebration(curr => (curr === msg ? '' : curr));
       }, 6500);
     }
     seenGoalsRef.current = { day: todayKey, count };
-  }, [goalProgress.unlocked, todayKey, tracking, showToast, triggerBarSparkle]);
+  }, [goalProgress.unlocked, todayKey, tracking, triggerBarSparkle]);
 
   const theme: ThemeMode = bank.settings.theme ?? 'deep';
   const themeClasses = getThemeTokens(theme);
@@ -1067,8 +1109,18 @@ export const MainPanel: React.FC = () => {
       if (!raw) return;
       const incoming = JSON.parse(raw) as Partial<WorkBank>;
       const { merged, addedDays, updatedDays } = bankMergeLedgers(bankRef.current, incoming, mode);
+      seenGoalsRef.current = null;
       setBank(merged);
       setMaskMode(bankDefaultMaskMode(merged.settings));
+      if (mode === 'replace') {
+        void invoke('set_pet_scale', { scale: bankPetScale(merged.settings) }).catch(() => {});
+        if (typeof merged.settings.alwaysOnTop === 'boolean') {
+          void invoke('set_main_always_on_top', { onTop: merged.settings.alwaysOnTop }).catch(() => {});
+        }
+        if (typeof merged.settings.petOnTop === 'boolean') {
+          void invoke('set_pet_always_on_top', { onTop: merged.settings.petOnTop }).catch(() => {});
+        }
+      }
       dirtyRef.current = true;
       await persistNow(merged);
       showToast(
@@ -1154,6 +1206,17 @@ export const MainPanel: React.FC = () => {
   const mainBarActive = tracking && isActive && !(isLocked && bankLockMode(bank.settings) !== 'off');
   const countdownText = formatEndCountdown(bank.settings.endTime, tracking);
   const manualEntries = todayDay.manualEntries ?? [];
+  const normalProgressClass = getProgressBarClass(progressGlow, false, themeClasses.isLight);
+  const overtimeProgressClass = getProgressBarClass(progressGlow, true, themeClasses.isLight);
+  const formattedHeroMoney = bankFormatMoney(todayEarned, 4, maskMode);
+  const heroMoneyParts = useMemo(() => {
+    // Split "¥ 896.5837" or "¥ …96.5837" into symbol + main + micro-cents for editorial typography
+    const m = /^(¥)\s+(.+\.\d{2})(\d{2})$/.exec(formattedHeroMoney);
+    if (m) return { symbol: m[1], main: m[2], micro: m[3] };
+    const masked = /^(¥)\s+(.+)$/.exec(formattedHeroMoney);
+    if (masked) return { symbol: masked[1], main: masked[2], micro: '' };
+    return { symbol: '', main: formattedHeroMoney, micro: '' };
+  }, [formattedHeroMoney]);
 
   return (
     <div className="w-full h-full p-1.5 bg-transparent">
@@ -1360,10 +1423,20 @@ export const MainPanel: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setMaskMode(prev => bankNextMaskMode(prev))}
-                    title="点击切换隐私遮罩"
-                    className={`text-left font-ledger-num text-[34px] leading-none font-bold tracking-tight cursor-pointer transition-opacity hover:opacity-85 ${themeClasses.accent}`}
+                    title="点击切换隐私遮罩（快捷键 Ctrl+M）"
+                    className={`text-left font-ledger-num leading-none font-bold tracking-tight cursor-pointer transition-opacity hover:opacity-85 flex items-baseline ${themeClasses.accent}`}
                   >
-                    {bankFormatMoney(todayEarned, 4, maskMode)}
+                    {heroMoneyParts.symbol && (
+                      <span className="text-[22px] opacity-75 mr-1 font-semibold">
+                        {heroMoneyParts.symbol}
+                      </span>
+                    )}
+                    <span className="text-[34px]">{heroMoneyParts.main}</span>
+                    {heroMoneyParts.micro && (
+                      <span className="text-[19px] opacity-55 font-semibold">
+                        {heroMoneyParts.micro}
+                      </span>
+                    )}
                   </button>
                   <span className={`text-[10px] shrink-0 ${themeClasses.muted}`}>
                     {bankIsRestDay(todayDay)
@@ -1403,9 +1476,9 @@ export const MainPanel: React.FC = () => {
                     <div
                       className={`relative h-full rounded-full transition-all duration-500 ${
                         overtimeModeNow
-                          ? glowSpec.overtimeBarClass
+                          ? overtimeProgressClass
                           : mainBarActive
-                            ? glowSpec.normalBarClass
+                            ? normalProgressClass
                             : themeClasses.barIdle
                       } ${motionEnabled && mainBarActive ? 'progress-shimmer' : ''} ${
                         motionEnabled && overtimeModeNow && mainBarActive
@@ -1433,7 +1506,7 @@ export const MainPanel: React.FC = () => {
                     </div>
                     <div className={`relative h-1.5 rounded-full overflow-hidden ${themeClasses.trackBg}`}>
                       <div
-                        className={`relative h-full rounded-full transition-all duration-500 ${glowSpec.overtimeBarClass} ${
+                        className={`relative h-full rounded-full transition-all duration-500 ${overtimeProgressClass} ${
                           motionEnabled && mainBarActive ? 'progress-shimmer progress-overtime-pulse' : ''
                         }`}
                         style={{ width: `${Math.max(3, career.percent)}%` }}
@@ -1756,10 +1829,10 @@ export const MainPanel: React.FC = () => {
           )}
         </main>
 
-        {/* Floating Toast */}
+        {/* Non-Layout-Shifting Floating Toast Pill */}
         {statusNotice && (
           <div
-            className={`relative z-20 mx-3.5 mb-2 px-3 py-1.5 rounded-xl text-xs text-center shadow-md ${themeClasses.toastBg}`}
+            className={`pointer-events-none absolute bottom-[62px] left-1/2 -translate-x-1/2 z-30 max-w-[88%] px-3.5 py-1.5 rounded-full text-xs text-center shadow-lg truncate ${themeClasses.toastBg}`}
           >
             {statusNotice}
           </div>

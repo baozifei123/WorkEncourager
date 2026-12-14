@@ -379,7 +379,15 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                   title={`${dateKey}：${rec ? `${(sec / 3600).toFixed(2)}h` : '无记录'}`}
                   className={`h-6 rounded-md border flex items-center justify-center font-ledger-mono text-[10px] cursor-default transition ${intensityClass(
                     sec,
-                  )} ${dateKey === todayKey ? 'ring-1 ring-current font-bold' : ''}`}
+                  )} ${
+                    dateKey === todayKey
+                      ? `ring-2 ring-offset-1 font-bold ${
+                          themeClasses.isLight
+                            ? 'ring-[#b5372b] ring-offset-[#fdfaf3]'
+                            : 'ring-[#eab665] ring-offset-[#142138]'
+                        }`
+                      : ''
+                  }`}
                 >
                   {dayNum}
                 </div>

@@ -1,5 +1,12 @@
 import type React from 'react';
-import { PET_SKINS, PetSkinId, ThemeMode } from '../lib/bankCore';
+import {
+  PET_SKINS,
+  PROGRESS_GLOWS,
+  PetSkinId,
+  ProgressGlowId,
+  SeasonTierId,
+  ThemeMode,
+} from '../lib/bankCore';
 
 export interface ThemeTokens {
   isLight: boolean;
@@ -149,6 +156,75 @@ export function resolveSkinAvatarSrc(
   }
   const basePath = PET_SKINS[safeSkin]?.basePath || '/assets';
   return { src: `${basePath}/character.png`, cropTop: true };
+}
+
+export function getProgressBarClass(
+  glowId: ProgressGlowId | undefined,
+  isOvertime: boolean,
+  isLight: boolean,
+): string {
+  const id: ProgressGlowId = glowId && glowId in PROGRESS_GLOWS ? glowId : 'ocean';
+  if (!isLight) {
+    const spec = PROGRESS_GLOWS[id];
+    return isOvertime ? spec.overtimeBarClass : spec.normalBarClass;
+  }
+  // Ink-rich, warm-paper-calibrated gradients for light 'cream' theme
+  if (id === 'aurora') {
+    return isOvertime
+      ? 'bg-gradient-to-r from-[#1f7d64] via-[#2c9368] to-[#689f38]'
+      : 'bg-gradient-to-r from-[#1d7356] via-[#2a8b7d] to-[#3b91a8]';
+  }
+  if (id === 'nebula') {
+    return isOvertime
+      ? 'bg-gradient-to-r from-[#6b46a3] via-[#9c4498] to-[#c04870]'
+      : 'bg-gradient-to-r from-[#484899] via-[#744ca6] to-[#ad4d85]';
+  }
+  if (id === 'crimson') {
+    return isOvertime
+      ? 'bg-gradient-to-r from-[#c4781c] via-[#c7502c] to-[#a82b27]'
+      : 'bg-gradient-to-r from-[#c77420] via-[#c65430] to-[#b5372b]';
+  }
+  return isOvertime
+    ? 'bg-gradient-to-r from-[#c97622] via-[#c75833] to-[#b5372b]'
+    : 'bg-gradient-to-r from-[#2c5c7d] via-[#3e7d9f] to-[#c48124]';
+}
+
+export function getSeasonBarClass(tierId: SeasonTierId, isLight: boolean): string {
+  if (!isLight) {
+    switch (tierId) {
+      case 'bronze':
+        return 'from-orange-600 to-amber-500';
+      case 'silver':
+        return 'from-slate-300 to-sky-200';
+      case 'gold':
+        return 'from-amber-400 to-yellow-300';
+      case 'platinum':
+        return 'from-cyan-400 to-teal-300';
+      case 'diamond':
+        return 'from-sky-400 via-indigo-400 to-purple-400';
+      case 'king':
+        return 'from-amber-400 via-rose-400 to-fuchsia-400';
+      default:
+        return 'from-slate-400 to-slate-300';
+    }
+  }
+  // High-contrast ink-calibrated gradients for light cotton paper
+  switch (tierId) {
+    case 'bronze':
+      return 'from-[#9e531e] to-[#c97a2b]';
+    case 'silver':
+      return 'from-[#5f6f82] to-[#3f7596]';
+    case 'gold':
+      return 'from-[#b57314] to-[#d49a26]';
+    case 'platinum':
+      return 'from-[#1f7d82] to-[#369993]';
+    case 'diamond':
+      return 'from-[#36649e] via-[#5452a6] to-[#834ca3]';
+    case 'king':
+      return 'from-[#c7791c] via-[#b83b36] to-[#9b346c]';
+    default:
+      return 'from-[#7d7367] to-[#9a8e7f]';
+  }
 }
 
 export function getThemeBackgroundStyle(
