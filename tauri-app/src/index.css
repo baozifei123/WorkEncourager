@@ -55,28 +55,37 @@ body.pet-mode #root {
   opacity: 0.055;
 }
 
-/* Custom ultra-thin scrollbars */
-.ledger-scroll {
+/* Global ultra-thin translucent scrollbars (replaces bulky default Windows scrollbar) */
+* {
   scrollbar-width: thin;
-  scrollbar-color: var(--scroll-thumb, rgba(148, 163, 184, 0.35)) transparent;
+  scrollbar-color: var(--scroll-thumb, rgba(148, 163, 184, 0.28)) transparent;
 }
 
-.ledger-scroll::-webkit-scrollbar {
+*::-webkit-scrollbar {
   width: 5px;
   height: 5px;
 }
 
-.ledger-scroll::-webkit-scrollbar-track {
+*::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.ledger-scroll::-webkit-scrollbar-thumb {
-  background-color: var(--scroll-thumb, rgba(148, 163, 184, 0.32));
-  border-radius: 999px;
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-thumb, rgba(148, 163, 184, 0.24));
+  border-radius: 9999px;
+  transition: background-color 0.2s ease;
 }
 
-.ledger-scroll::-webkit-scrollbar-thumb:hover {
-  background-color: var(--scroll-thumb-hover, rgba(148, 163, 184, 0.55));
+*:hover::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-thumb-hover, rgba(148, 163, 184, 0.48));
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+[data-theme="cream"] * {
+  scrollbar-color: rgba(130, 114, 94, 0.3) transparent;
 }
 
 /* Pet idle float & click squash-bounce */

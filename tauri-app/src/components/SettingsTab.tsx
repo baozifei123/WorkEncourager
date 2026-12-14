@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, FolderOpen, ImagePlus, Plus, Trash2 } from 'lucide-react';
+import { Check, FolderOpen, ImagePlus, Lock, Plus, Trash2, Upload } from 'lucide-react';
 import {
   BankSettings,
   CalculationMode,
@@ -7,11 +7,17 @@ import {
   MaskMode,
   MiniMode,
   PET_SKINS,
+  PROGRESS_GLOWS,
   PetSkinId,
+  ProgressGlowId,
   ThemeMode,
+  TitleStyle,
   bankMiniMode,
   bankParseCustomGoals,
+  bankPetScale,
+  bankProgressGlow,
   bankThemeAlpha,
+  bankTitleStyle,
   bankValidDate,
   bankWeekHours,
 } from '../lib/bankCore';
@@ -25,11 +31,13 @@ interface SettingsTabProps {
   autoLaunch: boolean;
   customPetImage: string | null;
   ledgerPath: string;
+  unlockedGlows: Record<ProgressGlowId, { unlocked: boolean; requirement: string }>;
   onUpdateSettings: (patch: Partial<BankSettings>) => void;
   onTogglePetVisible: (visible: boolean) => void;
   onToggleAutoLaunch: (enabled: boolean) => void;
   onImportCustomPetImage: () => void;
   onClearCustomPetImage: () => void;
+  onImportLedger: (mode: 'merge' | 'replace') => void;
   onOpenDataDir: () => void;
 }
 
@@ -65,11 +73,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   autoLaunch,
   customPetImage,
   ledgerPath,
+  unlockedGlows,
   onUpdateSettings,
   onTogglePetVisible,
   onToggleAutoLaunch,
   onImportCustomPetImage,
   onClearCustomPetImage,
+  onImportLedger,
   onOpenDataDir,
 }) => {
   const currentMonthKey = todayKey.slice(0, 7);
@@ -88,6 +98,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const paidDaysMap = settings.paidDaysByMonth ?? {};
   const dayOverrides = settings.dayOverrides ?? {};
   const miniMode = bankMiniMode(settings);
+  const petScale = bankPetScale(settings);
+  const titleStyle = bankTitleStyle(settings);
+  const progressGlow = bankProgressGlow(settings);
 
   const goalValidation = useMemo(
     () => bankParseCustomGoals(settings.customGoals),
@@ -134,7 +147,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   return (
     <div className="space-y-3 text-xs">
-      {/* Visual Theme & Material Picker */}
+      {/* 1. Visual Theme & Material Picker */}
       <section className={`rounded-2xl border p-4 space-y-3 ${themeClasses.heroCard}`}>
         <div className="flex items-center justify-between">
           <div>
@@ -163,7 +176,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     : `${themeClasses.border} hover:opacity-95`
                 } ${themeClasses.subtleBg}`}
               >
-                {/* Miniature bankbook swatch */}
                 <div
                   className="h-11 rounded-lg border border-black/15 p-1.5 flex flex-col justify-between overflow-hidden"
                   style={{ background: meta.swatchBg }}
@@ -176,7 +188,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     {selected && (
                       <span
                         className="w-3.5 h-3.5 rounded-full flex items-center justify-center text-[9px]"
-                        style={{ backgroundColor: meta.swatchAccent, color: meta.swatchBg.startsWith('#f') ? '#fff' : '#0b1120' }}
+                        style={{
+                          backgroundColor: meta.swatchAccent,
+                          color: meta.swatchBg.startsWith('#f') ? '#fff' : '#0b1120',
+                        }}
                       >
                         <Check size={9} strokeWidth={3} />
                       </span>
@@ -230,7 +245,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </label>
       </section>
 
-      {/* Visual Pet Skin Picker & Controls */}
+      {/* 2. Visual Pet Skin Picker & Controls */}
       <section className={`rounded-2xl border p-4 space-y-3 ${themeClasses.card}`}>
         <div className="flex items-center justify-between">
           <div>
@@ -242,7 +257,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <span className={`text-[10px] ${themeClasses.muted}`}>皮肤与主题独立搭配</span>
         </div>
 
-        {/* 4 Visual Portrait Skin Cards */}
         <div className="grid grid-cols-4 gap-2">
           {SKIN_CARDS.map(({ id, tagline }) => {
             const selected = activeSkin === id;
@@ -300,7 +314,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           })}
         </div>
 
-        {/* Custom image actions strip */}
         <div className={`rounded-xl px-2.5 py-2 flex items-center justify-between gap-2 ${themeClasses.subtleBg}`}>
           <span className={`text-[11px] truncate ${themeClasses.sub}`}>
             {customPetImage ? '已保存自定义立绘（支持 PNG/JPG/WebP）' : '可导入自己的透明立绘作为桌宠'}
@@ -343,28 +356,111 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <option value="hidden">隐藏</option>
             </select>
           </label>
-          <div className="flex flex-col justify-end gap-1.5 pb-1">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={petVisible}
-                onChange={e => onTogglePetVisible(e.target.checked)}
-              />
-              <span>显示桌面小鲸</span>
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={settings.petOnTop !== false}
-                onChange={e => onUpdateSettings({ petOnTop: e.target.checked })}
-              />
-              <span>桌宠置顶</span>
-            </label>
-          </div>
+          <label className="space-y-1">
+            <span className={themeClasses.sub}>桌宠尺寸缩放</span>
+            <select
+              value={String(petScale)}
+              onChange={e => onUpdateSettings({ petScale: Number(e.target.value) as 0.8 | 1 | 1.25 })}
+              className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
+            >
+              <option value="0.8">小巧（80% · 笔记本推荐）</option>
+              <option value="1">标准（100%）</option>
+              <option value="1.25">大号（125% · 4K 屏推荐）</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={petVisible}
+              onChange={e => onTogglePetVisible(e.target.checked)}
+            />
+            <span>显示桌面小鲸</span>
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={settings.petOnTop !== false}
+              onChange={e => onUpdateSettings({ petOnTop: e.target.checked })}
+            />
+            <span>桌宠置顶</span>
+          </label>
+          <label className="flex items-center gap-1.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={!!settings.petEdgeHide}
+              onChange={e => onUpdateSettings({ petEdgeHide: e.target.checked })}
+            />
+            <span>拖到边缘自动半藏</span>
+          </label>
         </div>
       </section>
 
-      {/* Salary & Calculation Mode */}
+      {/* 3. Career Title Style & Unlocked Progress Glows */}
+      <section className={`rounded-2xl border p-4 space-y-3 ${themeClasses.card}`}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-semibold text-sm">成长称号与进度光效</h2>
+          <div className={`inline-flex rounded-lg p-0.5 text-[11px] ${themeClasses.subtleBg}`}>
+            {(
+              [
+                ['growth', '专业风'],
+                ['audit', '审计风'],
+              ] as [TitleStyle, string][]
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onUpdateSettings({ titleStyle: id })}
+                className={`px-2.5 py-1 rounded-md cursor-pointer transition ${
+                  titleStyle === id ? themeClasses.btnActive : themeClasses.sub
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {(Object.keys(PROGRESS_GLOWS) as ProgressGlowId[]).map(gid => {
+            const spec = PROGRESS_GLOWS[gid];
+            const state = unlockedGlows[gid] || { unlocked: gid === 'ocean', requirement: spec.requirement };
+            const active = progressGlow === gid;
+            return (
+              <button
+                key={gid}
+                type="button"
+                disabled={!state.unlocked}
+                onClick={() => state.unlocked && onUpdateSettings({ progressGlow: gid })}
+                title={state.unlocked ? `切换到「${spec.label}」` : `未解锁：${state.requirement}`}
+                className={`rounded-xl border p-2 text-left transition ${
+                  active
+                    ? `${themeClasses.accentSoft} font-medium`
+                    : state.unlocked
+                      ? `${themeClasses.subtleBg} ${themeClasses.border} hover:opacity-90 cursor-pointer`
+                      : `${themeClasses.subtleBg} ${themeClasses.border} opacity-55 cursor-not-allowed`
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-semibold text-[11px] flex items-center gap-1">
+                    {!state.unlocked && <Lock size={10} />}
+                    {spec.label}
+                  </span>
+                  {active && <span className={`text-[10px] font-semibold ${themeClasses.accentText}`}>使用中</span>}
+                </div>
+                <div className={`h-1.5 rounded-full mt-1.5 bg-gradient-to-r ${spec.swatchClass}`} />
+                <div className={`text-[10px] mt-1 truncate ${active ? 'opacity-85' : themeClasses.muted}`}>
+                  {state.requirement}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 4. Salary & Calculation Mode */}
       <section className={`rounded-2xl border p-4 space-y-3 ${themeClasses.card}`}>
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-semibold text-sm">薪资与工时模式</h2>
@@ -447,6 +543,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </label>
             </>
           )}
+
+          <label className="space-y-1 col-span-2">
+            <span className={themeClasses.sub}>每月发薪日（可选 · 开启倒计时与发薪日祝福）</span>
+            <select
+              value={settings.paydayDay ?? 0}
+              onChange={e => onUpdateSettings({ paydayDay: Number(e.target.value) })}
+              className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
+            >
+              <option value={0}>不显示发薪倒计时</option>
+              {Array.from({ length: 31 }, (_, i) => i + 1).map(day => (
+                <option key={day} value={day}>
+                  每月 {day} 日
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         {/* Days Mode Full Schedule Editor */}
@@ -564,7 +676,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </button>
               </div>
               {overrideKeys.length > 0 && (
-                <ul className="max-h-24 overflow-y-auto ledger-scroll space-y-1 pt-1">
+                <ul className="max-h-24 overflow-y-auto space-y-1 pt-1">
                   {overrideKeys.map(dk => (
                     <li
                       key={dk}
@@ -590,7 +702,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         )}
       </section>
 
-      {/* Custom Goals */}
+      {/* 5. Custom Goals */}
       <section className={`rounded-2xl border p-4 space-y-2 ${themeClasses.card}`}>
         <div className="flex items-center justify-between">
           <h2 className="font-semibold text-sm">自定义里程碑目标</h2>
@@ -601,7 +713,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           value={settings.customGoals ?? ''}
           onChange={e => onUpdateSettings({ customGoals: e.target.value })}
           placeholder={'一杯冰美式=19\n一份正经午饭=45\n一顿火锅=150\n一天房租=266.67'}
-          className={`w-full px-2.5 py-2 rounded-lg border font-ledger-mono text-[11px] leading-relaxed resize-y ledger-scroll ${themeClasses.input}`}
+          className={`w-full px-2.5 py-2 rounded-lg border font-ledger-mono text-[11px] leading-relaxed resize-y ${themeClasses.input}`}
         />
         <p className={`text-[11px] ${goalValidation.active ? themeClasses.accentText : themeClasses.sub}`}>
           {goalValidation.count === 0
@@ -618,9 +730,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </p>
       </section>
 
-      {/* Privacy, Lock-screen & System */}
+      {/* 6. Privacy, Lock-screen, System & Ledger Import */}
       <section className={`rounded-2xl border p-4 space-y-3 ${themeClasses.card}`}>
-        <h2 className="font-semibold text-sm">隐私、锁屏与系统</h2>
+        <h2 className="font-semibold text-sm">隐私、系统与账本迁移</h2>
         <div className="grid grid-cols-2 gap-3">
           <label className="space-y-1">
             <span className={themeClasses.sub}>默认隐私遮罩</span>
@@ -708,19 +820,39 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </label>
         </div>
 
-        <div
-          className={`pt-2.5 border-t border-dashed flex items-center justify-between gap-2 ${themeClasses.dashedDivider}`}
-        >
-          <span className={`truncate font-ledger-mono text-[10px] ${themeClasses.muted}`} title={ledgerPath}>
-            {ledgerPath || '%LOCALAPPDATA%\\上班鼓励器\\workbank.json'}
-          </span>
-          <button
-            type="button"
-            onClick={onOpenDataDir}
-            className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1 shrink-0 cursor-pointer transition ${themeClasses.btn}`}
-          >
-            <FolderOpen size={12} /> 打开账本目录
-          </button>
+        {/* Ledger Import & Directory */}
+        <div className={`pt-2.5 border-t border-dashed space-y-2 ${themeClasses.dashedDivider}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className={themeClasses.sub}>账本导入（支持旧版 HTA 与 JSON 备份）</span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => onImportLedger('merge')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 cursor-pointer transition ${themeClasses.primaryBtn}`}
+              >
+                <Upload size={11} /> 智能合并
+              </button>
+              <button
+                type="button"
+                onClick={() => onImportLedger('replace')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] cursor-pointer transition ${themeClasses.btn}`}
+              >
+                覆盖恢复
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className={`truncate font-ledger-mono text-[10px] ${themeClasses.muted}`} title={ledgerPath}>
+              {ledgerPath || '%LOCALAPPDATA%\\上班鼓励器\\workbank.json'}
+            </span>
+            <button
+              type="button"
+              onClick={onOpenDataDir}
+              className={`px-2.5 py-1.5 rounded-lg flex items-center gap-1 shrink-0 cursor-pointer transition ${themeClasses.btn}`}
+            >
+              <FolderOpen size={12} /> 打开目录
+            </button>
+          </div>
         </div>
       </section>
     </div>

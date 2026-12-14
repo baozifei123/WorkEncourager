@@ -3,25 +3,40 @@ import {
   DEFAULT_GOALS,
   PET_SKINS,
   THEME_DEFAULT_ALPHA,
+  bankAchievements,
+  bankAllSeasons,
   bankAutoMaskTarget,
+  bankCareerProfile,
+  bankCompLeaveSummary,
   bankDayAmount,
+  bankDayExp,
   bankDiligencePercentile,
+  bankDrawFortune,
   bankFormatMoney,
   bankGoalProgress,
   bankGrowthHistoryContext,
   bankGrowthProfile,
+  bankMaxFullDayStreak,
+  bankMergeLedgers,
   bankMiniMode,
   bankMonth,
   bankMonthRange,
+  bankMorningGreeting,
   bankOvertime,
   bankParseCustomGoals,
+  bankPaydayCountdown,
   bankPeriodComparison,
   bankPeriodTotals,
+  bankPetAvatarUrl,
+  bankPetSpriteUrl,
   bankPreviousRange,
+  bankSeasonProfile,
   bankSnapshotForDate,
   bankThemeAlpha,
+  bankUnlockedGlows,
   bankWeekRange,
   bankWeekdayAverages,
+  defaultBank,
   defaultSettings,
 } from './bankCore';
 
@@ -239,6 +254,141 @@ describe('bankCore', () => {
       expect(bankMiniMode({ miniInfo: false })).toBe('hidden');
       expect(bankAutoMaskTarget({ maskMode: 'none' })).toBe('partial');
       expect(bankAutoMaskTarget({ maskMode: 'full' })).toBe('full');
+    });
+  });
+
+  describe('dual-track 12-level career + monthly season + badges + glows', () => {
+    it('awards 25 EXP/h for regular focus hours and 100 EXP/h for overtime hours', () => {
+      const exp = bankDayExp({ activeSeconds: 10 * 3600, dayHours: 8 });
+      expect(exp.regularExp).toBeCloseTo(200, 6);
+      expect(exp.overtimeExp).toBeCloseTo(200, 6);
+      expect(exp.totalExp).toBeCloseTo(400, 6);
+    });
+
+    it('computes 12-tier career profile in both growth and audit title styles', () => {
+      // 1,200 EXP => Lv.3 (threshold 1,000)
+      const days = {
+        '2026-12-01': { activeSeconds: 10 * 3600, dayHours: 8, hourlyRate: 100 }, // 400
+        '2026-12-02': { activeSeconds: 10 * 3600, dayHours: 8, hourlyRate: 100 }, // 400
+        '2026-12-03': { activeSeconds: 10 * 3600, dayHours: 8, hourlyRate: 100 }, // 400
+      };
+      const g = bankCareerProfile(days, 'growth');
+      expect(g.level).toBe(3);
+      expect(g.title).toBe('稳扎稳打');
+      expect(g.nextTitle).toBe('渐入佳境');
+
+      const a = bankCareerProfile(days, 'audit');
+      expect(a.level).toBe(3);
+      expect(a.title).toBe('函证猎人');
+      expect(a.nextTitle).toBe('底稿工匠');
+    });
+
+    it('computes monthly season tiers, archives past months, and unlocks glows & badges', () => {
+      const days: Record<string, { activeSeconds: number; dayHours: number; hourlyRate: number }> = {
+        // Nov 2026: 12 days * 400 EXP = 4,800 EXP => Gold (4,500+)
+        ...Object.fromEntries(
+          Array.from({ length: 12 }, (_, i) => [
+            `2026-11-${String(i + 1).padStart(2, '0')}`,
+            { activeSeconds: 10 * 3600, dayHours: 8, hourlyRate: 100 },
+          ]),
+        ),
+        // Dec 2026: 3 days * 400 EXP = 1,200 EXP => Bronze (1,000+)
+        '2026-12-01': { activeSeconds: 10 * 3600, dayHours: 8, hourlyRate: 100 },
+        '2026-12-02': { activeSeconds: 10 * 3600, dayHours: 8, hourlyRate: 100 },
+        '2026-12-03': { activeSeconds: 10 * 3600, dayHours: 8, hourlyRate: 100 },
+      };
+
+      const dec = bankSeasonProfile(days, '2026-12');
+      expect(dec.tier.id).toBe('bronze');
+      const seasons = bankAllSeasons(days, '2026-12');
+      expect(seasons.map(s => `${s.month}:${s.tier.id}`)).toEqual([
+        '2026-12:bronze',
+        '2026-11:gold',
+      ]);
+
+      const career = bankCareerProfile(days, 'growth'); // 6,000 EXP => Lv.5
+      expect(career.level).toBe(5);
+
+      const glows = bankUnlockedGlows(career.level, seasons);
+      expect(glows.ocean.unlocked).toBe(true);
+      expect(glows.aurora.unlocked).toBe(true);
+      expect(glows.nebula.unlocked).toBe(true); // unlocked via Nov Gold!
+      expect(glows.crimson.unlocked).toBe(false);
+
+      const streak = bankMaxFullDayStreak(days);
+      expect(streak.maxStreak).toBe(12);
+      expect(streak.fullDays).toBe(15);
+
+      const badges = bankAchievements(days, { restAckCount: 3, signOffCount: 5 }, career, seasons);
+      expect(badges).toHaveLength(10);
+      expect(badges.find(b => b.id === 'streak-10')?.unlocked).toBe(true);
+      expect(badges.find(b => b.id === 'season-gold')?.unlocked).toBe(true);
+      expect(badges.find(b => b.id === 'career-lv5')?.unlocked).toBe(true);
+      expect(badges.find(b => b.id === 'eye-care')?.unlocked).toBe(true);
+      expect(badges.find(b => b.id === 'sign-off-pro')?.unlocked).toBe(true);
+      expect(badges.find(b => b.id === 'season-diamond')?.unlocked).toBe(false);
+    });
+  });
+
+  describe('skin sprite paths, payday countdown, comp-leave ledger, and ledger merge', () => {
+    it('resolves exact sprite & avatar URLs for all skins without wrong whale- prefix', () => {
+      expect(bankPetSpriteUrl('default', 'working')).toBe('/assets/whale-working.png');
+      expect(bankPetSpriteUrl('warm-assistant', 'working')).toBe('/assets/skins/warm-assistant/working.png');
+      expect(bankPetSpriteUrl('armored-whale', 'sprint')).toBe('/assets/skins/armored-whale/sprint.png');
+      expect(bankPetSpriteUrl('custom', 'working', 'data:image/png;base64,AAA')).toBe('data:image/png;base64,AAA');
+
+      expect(bankPetAvatarUrl('default')).toBe('/assets/whale-face.png');
+      expect(bankPetAvatarUrl('warm-assistant')).toBe('/assets/skins/warm-assistant/character.png');
+      expect(bankPetAvatarUrl('armored-whale')).toBe('/assets/skins/armored-whale/character.png');
+    });
+
+    it('computes payday countdown across month boundaries and short months', () => {
+      expect(bankPaydayCountdown('2026-12-10', 10)).toMatchObject({ isPayday: true, daysLeft: 0 });
+      expect(bankPaydayCountdown('2026-12-03', 10)).toMatchObject({ isPayday: false, daysLeft: 7 });
+      // Past payday in Dec -> rolls to Jan 10
+      expect(bankPaydayCountdown('2026-12-20', 10)).toMatchObject({ isPayday: false, daysLeft: 21 });
+      // Payday 31 in Feb 2026 clamps to Feb 28
+      expect(bankPaydayCountdown('2026-02-28', 31)).toMatchObject({ isPayday: true, daysLeft: 0 });
+    });
+
+    it('tracks comp-leave redemption without mutating overtime hours', () => {
+      const sum = bankCompLeaveSummary(16 * 3600, 8, [
+        { id: '1', date: '2026-12-02', days: 0.5, note: '半天调休' },
+      ]);
+      expect(sum.earnedDays).toBeCloseTo(2, 6);
+      expect(sum.usedDays).toBeCloseTo(0.5, 6);
+      expect(sum.remainingDays).toBeCloseTo(1.5, 6);
+    });
+
+    it('merges incoming ledger smartly preserving longer day records and missing dates', () => {
+      const cur = defaultBank();
+      cur.days = {
+        '2026-12-01': { activeSeconds: 3600, dayHours: 8, hourlyRate: 100 },
+        '2026-12-02': { activeSeconds: 7200, dayHours: 8, hourlyRate: 100 },
+      };
+      const inc = {
+        days: {
+          '2026-12-01': { activeSeconds: 5400, dayHours: 8, hourlyRate: 100 }, // longer -> updates
+          '2026-12-02': { activeSeconds: 1800, dayHours: 8, hourlyRate: 100 }, // shorter -> kept existing
+          '2026-11-30': { activeSeconds: 3600, dayHours: 8, hourlyRate: 100 }, // new -> added
+        },
+      };
+      const res = bankMergeLedgers(cur, inc, 'merge');
+      expect(res.addedDays).toBe(1);
+      expect(res.updatedDays).toBe(1);
+      expect(res.merged.days['2026-12-01'].activeSeconds).toBe(5400);
+      expect(res.merged.days['2026-12-02'].activeSeconds).toBe(7200);
+      expect(res.merged.days['2026-11-30'].activeSeconds).toBe(3600);
+    });
+
+    it('draws deterministic fortune slips and formats morning greetings', () => {
+      const slip = bankDrawFortune(0);
+      expect(slip.rank).toBe('上上签');
+      expect(slip.good.length).toBeGreaterThan(0);
+      expect(slip.avoid.length).toBeGreaterThan(0);
+
+      expect(bankMorningGreeting('2026-12-04')).toContain('周五');
+      expect(bankMorningGreeting('2026-12-03', '距发薪 7 天')).toContain('距发薪 7 天');
     });
   });
 });

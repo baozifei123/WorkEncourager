@@ -1,12 +1,12 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WindowEvent};
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 struct QuittingFlag(AtomicBool);
@@ -62,6 +62,41 @@ fn encode_base64(input: &[u8]) -> String {
         });
     }
     out
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.len() % 4 != 0 {
+        return Err("Base64 长度无效".into());
+    }
+    let mut out = Vec::with_capacity(clean.len() / 4 * 3);
+    for chunk in clean.chunks_exact(4) {
+        let a = val(chunk[0]).ok_or_else(|| "Base64 字符无效".to_string())?;
+        let b = val(chunk[1]).ok_or_else(|| "Base64 字符无效".to_string())?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2]).ok_or_else(|| "Base64 字符无效".to_string())?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3]).ok_or_else(|| "Base64 字符无效".to_string())?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn detect_image_mime(bytes: &[u8], path: Option<&Path>) -> &'static str {
@@ -589,6 +624,145 @@ fn clear_custom_pet_image() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_pet_scale(app: AppHandle, scale: f64) {
+    resize_pet_anchored(&app, scale, false);
+}
+
+#[tauri::command]
+fn set_pet_expanded(app: AppHandle, expanded: bool, scale: f64) {
+    resize_pet_anchored(&app, scale, expanded);
+}
+
+fn resize_pet_anchored(app: &AppHandle, scale: f64, expanded: bool) {
+    let clamped = scale.clamp(0.75, 1.35);
+    let Some(win) = app.get_webview_window("pet") else {
+        return;
+    };
+    let old_pos = win.outer_position().ok();
+    let old_size = win.outer_size().ok();
+
+    let target_w = if expanded {
+        (224.0 * clamped).max(264.0)
+    } else {
+        224.0 * clamped
+    };
+    let target_h = if expanded {
+        265.0 * clamped + 128.0
+    } else {
+        265.0 * clamped
+    };
+
+    let _ = win.set_size(LogicalSize::new(target_w, target_h));
+
+    if let (Some(op), Some(os), Ok(ns), Ok(Some(mon))) = (
+        old_pos,
+        old_size,
+        win.outer_size(),
+        win.primary_monitor(),
+    ) {
+        let area = mon.work_area();
+        let min_x = area.position.x;
+        let min_y = area.position.y;
+        let max_x = (area.position.x + area.size.width as i32 - ns.width as i32).max(min_x);
+        let max_y = (area.position.y + area.size.height as i32 - ns.height as i32).max(min_y);
+
+        // Anchor bottom & horizontal center so the whale's feet never jump
+        let anchor_bottom = op.y + os.height as i32;
+        let anchor_cx = op.x + (os.width as i32) / 2;
+        let new_x = (anchor_cx - (ns.width as i32) / 2).clamp(min_x, max_x);
+        let new_y = (anchor_bottom - ns.height as i32).clamp(min_y, max_y);
+        let _ = win.set_position(PhysicalPosition::new(new_x, new_y));
+    }
+}
+
+#[tauri::command]
+fn check_pet_edge_dock(app: AppHandle) -> Option<String> {
+    let win = app.get_webview_window("pet")?;
+    let pos = win.outer_position().ok()?;
+    let size = win.outer_size().ok()?;
+    let mon = win.primary_monitor().ok()??;
+    let area = mon.work_area();
+    let threshold = (28.0 * mon.scale_factor()).round() as i32;
+    let left_edge = area.position.x;
+    let right_edge = area.position.x + area.size.width as i32;
+
+    if pos.x <= left_edge + threshold {
+        Some("left".into())
+    } else if pos.x + size.width as i32 >= right_edge - threshold {
+        Some("right".into())
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+fn set_pet_edge_tucked(app: AppHandle, side: String, tucked: bool) {
+    let Some(win) = app.get_webview_window("pet") else {
+        return;
+    };
+    let (Ok(pos), Ok(size), Ok(Some(mon))) =
+        (win.outer_position(), win.outer_size(), win.primary_monitor())
+    else {
+        return;
+    };
+    let area = mon.work_area();
+    let peek = (68.0 * mon.scale_factor()).round() as i32;
+    let left_edge = area.position.x;
+    let right_edge = area.position.x + area.size.width as i32;
+    let w = size.width as i32;
+
+    let target_x = match (side.as_str(), tucked) {
+        ("left", true) => left_edge - (w - peek).max(0),
+        ("left", false) => left_edge,
+        ("right", true) => right_edge - peek.min(w),
+        ("right", false) => right_edge - w,
+        _ => return,
+    };
+    let _ = win.set_position(PhysicalPosition::new(target_x, pos.y));
+}
+
+#[tauri::command]
+fn pick_import_ledger_file(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("选择要导入的工时银行账本 (workbank.json)")
+        .add_filter("JSON 账本文件", &["json"])
+        .blocking_pick_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("无效文件路径: {e}"))?;
+    let text = read_json_file(&path)?;
+    Ok(Some(text))
+}
+
+#[tauri::command]
+fn save_binary_file(
+    app: AppHandle,
+    default_name: String,
+    filter_name: String,
+    extension: String,
+    base64_data: String,
+) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_file_name(&default_name)
+        .add_filter(&filter_name, &[extension.as_str()])
+        .blocking_save_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path_str = file_path.to_string();
+    let bytes = decode_base64(&base64_data)?;
+    fs::write(&path_str, bytes).map_err(|e| format!("保存文件失败: {e}"))?;
+    Ok(Some(path_str))
+}
+
+#[tauri::command]
 fn broadcast_pet_snapshot(app: AppHandle, payload: serde_json::Value) {
     let _ = app.emit("workbank:pet-snapshot", payload);
 }
@@ -596,6 +770,139 @@ fn broadcast_pet_snapshot(app: AppHandle, payload: serde_json::Value) {
 #[tauri::command]
 fn trigger_action_from_pet(app: AppHandle, action: String) {
     let _ = app.emit("workbank:pet-action", action);
+}
+
+#[derive(Deserialize)]
+pub struct PetMenuState {
+    pub tracking: bool,
+    pub skin: String,
+    pub has_custom_skin: bool,
+    pub pet_scale: f64,
+    pub mini_mode: String,
+    pub pet_edge_hide: bool,
+    pub sprint_active: bool,
+    pub sprint_remaining: String,
+}
+
+#[tauri::command]
+fn show_pet_context_menu(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: PetMenuState,
+) -> Result<(), String> {
+    let toggle_main = MenuItem::with_id(&app, "pet_toggle_main", "打开 / 收起工时面板", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let cycle_mask = MenuItem::with_id(&app, "pet_cycle_mask", "切换隐私遮罩（全遮 / 半隐 / 明文）", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let toggle_track = MenuItem::with_id(
+        &app,
+        "pet_toggle_tracking",
+        if state.tracking { "暂停计时" } else { "开始计时" },
+        true,
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Sprint submenu
+    let sprint_25 = MenuItem::with_id(&app, "pet_sprint_25", "专注冲刺 25 分钟", !state.sprint_active, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let sprint_45 = MenuItem::with_id(&app, "pet_sprint_45", "专注冲刺 45 分钟", !state.sprint_active, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let sprint_stop_label = if state.sprint_active && !state.sprint_remaining.is_empty() {
+        format!("结束当前冲刺（余 {}）", state.sprint_remaining)
+    } else {
+        "结束当前冲刺".to_string()
+    };
+    let sprint_stop = MenuItem::with_id(&app, "pet_sprint_stop", &sprint_stop_label, state.sprint_active, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let sprint_sub = Submenu::with_items(&app, "专注冲刺", true, &[&sprint_25, &sprint_45, &sprint_stop])
+        .map_err(|e| e.to_string())?;
+
+    // Fun interaction submenu
+    let fortune_item = MenuItem::with_id(&app, "pet_fortune", "抽今日好运签", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let feed_fish = MenuItem::with_id(&app, "pet_feed_fish", "投喂小鱼干", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let feed_coffee = MenuItem::with_id(&app, "pet_feed_coffee", "请小鲸喝冰美式", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let interact_sub = Submenu::with_items(&app, "互动一下", true, &[&fortune_item, &feed_fish, &feed_coffee])
+        .map_err(|e| e.to_string())?;
+
+    // Skin submenu
+    let skin_default = CheckMenuItem::with_id(&app, "pet_skin_default", "默认小鲸", true, state.skin == "default", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let skin_warm = CheckMenuItem::with_id(&app, "pet_skin_warm-assistant", "暖色伪装", true, state.skin == "warm-assistant", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let skin_armored = CheckMenuItem::with_id(&app, "pet_skin_armored-whale", "紫翼伪装", true, state.skin == "armored-whale", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let skin_custom = CheckMenuItem::with_id(
+        &app,
+        "pet_skin_custom",
+        if state.has_custom_skin { "自定义图片" } else { "自定义图片（请先在设置导入）" },
+        state.has_custom_skin,
+        state.skin == "custom",
+        None::<&str>,
+    )
+    .map_err(|e| e.to_string())?;
+    let skin_sub = Submenu::with_items(
+        &app,
+        "切换皮肤",
+        true,
+        &[&skin_default, &skin_warm, &skin_armored, &skin_custom],
+    )
+    .map_err(|e| e.to_string())?;
+
+    // Scale submenu
+    let scale_80 = CheckMenuItem::with_id(&app, "pet_scale_0.8", "小巧（80%）", true, (state.pet_scale - 0.8).abs() < 0.05, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let scale_100 = CheckMenuItem::with_id(&app, "pet_scale_1", "标准（100%）", true, (state.pet_scale - 1.0).abs() < 0.05, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let scale_125 = CheckMenuItem::with_id(&app, "pet_scale_1.25", "大号（125%）", true, (state.pet_scale - 1.25).abs() < 0.05, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let scale_sub = Submenu::with_items(&app, "桌宠尺寸", true, &[&scale_80, &scale_100, &scale_125])
+        .map_err(|e| e.to_string())?;
+
+    // Mini bar mode submenu
+    let mini_always = CheckMenuItem::with_id(&app, "pet_mini_always", "常显", true, state.mini_mode == "always", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let mini_hover = CheckMenuItem::with_id(&app, "pet_mini_hover", "仅悬停显示", true, state.mini_mode == "hover", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let mini_hidden = CheckMenuItem::with_id(&app, "pet_mini_hidden", "隐藏", true, state.mini_mode == "hidden", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let mini_sub = Submenu::with_items(&app, "迷你信息条", true, &[&mini_always, &mini_hover, &mini_hidden])
+        .map_err(|e| e.to_string())?;
+
+    let edge_hide = CheckMenuItem::with_id(&app, "pet_toggle_edge_hide", "贴边自动半藏", true, state.pet_edge_hide, None::<&str>)
+        .map_err(|e| e.to_string())?;
+
+    let sep1 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
+    let sep2 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
+    let open_dir_item = MenuItem::with_id(&app, "pet_open_dir", "打开账本目录", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let quit_item = MenuItem::with_id(&app, "pet_quit", "彻底退出上班鼓励器", true, None::<&str>)
+        .map_err(|e| e.to_string())?;
+
+    let menu = Menu::with_items(
+        &app,
+        &[
+            &toggle_main,
+            &cycle_mask,
+            &toggle_track,
+            &sep1,
+            &interact_sub,
+            &sprint_sub,
+            &skin_sub,
+            &scale_sub,
+            &mini_sub,
+            &edge_hide,
+            &sep2,
+            &open_dir_item,
+            &quit_item,
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+
+    window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -702,6 +1009,55 @@ pub fn run() {
 
             Ok(())
         })
+        .on_menu_event(|handle, event| {
+            let id = event.id.as_ref();
+            match id {
+                "pet_toggle_main" => {
+                    toggle_main_window(handle.clone());
+                    snap_main_near_pet(handle.clone());
+                }
+                "pet_cycle_mask" => {
+                    let _ = handle.emit("workbank:pet-action", "cycle-mask");
+                }
+                "pet_toggle_tracking" => {
+                    let _ = handle.emit("workbank:pet-action", "toggle-tracking");
+                }
+                "pet_sprint_25" => {
+                    let _ = handle.emit("workbank:pet-action", "start-sprint-25");
+                }
+                "pet_sprint_45" => {
+                    let _ = handle.emit("workbank:pet-action", "start-sprint-45");
+                }
+                "pet_sprint_stop" => {
+                    let _ = handle.emit("workbank:pet-action", "stop-sprint");
+                }
+                "pet_fortune" => {
+                    let _ = handle.emit("workbank:pet-interact", "fortune");
+                }
+                "pet_feed_fish" => {
+                    let _ = handle.emit("workbank:pet-interact", "feed-fish");
+                }
+                "pet_feed_coffee" => {
+                    let _ = handle.emit("workbank:pet-interact", "feed-coffee");
+                }
+                "pet_toggle_edge_hide" => {
+                    let _ = handle.emit("workbank:pet-action", "toggle-edge-hide");
+                }
+                "pet_open_dir" => {
+                    let _ = open_data_dir();
+                }
+                "pet_quit" => quit_app(handle.clone()),
+                _ => {
+                    if let Some(skin) = id.strip_prefix("pet_skin_") {
+                        let _ = handle.emit("workbank:pet-action", format!("set-skin:{skin}"));
+                    } else if let Some(scale) = id.strip_prefix("pet_scale_") {
+                        let _ = handle.emit("workbank:pet-action", format!("set-scale:{scale}"));
+                    } else if let Some(mode) = id.strip_prefix("pet_mini_") {
+                        let _ = handle.emit("workbank:pet-action", format!("set-mini:{mode}"));
+                    }
+                }
+            }
+        })
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
@@ -740,6 +1096,13 @@ pub fn run() {
             import_custom_pet_image,
             get_custom_pet_image,
             clear_custom_pet_image,
+            set_pet_scale,
+            set_pet_expanded,
+            check_pet_edge_dock,
+            set_pet_edge_tucked,
+            pick_import_ledger_file,
+            save_binary_file,
+            show_pet_context_menu,
             quit_app
         ])
         .build(tauri::generate_context!())
