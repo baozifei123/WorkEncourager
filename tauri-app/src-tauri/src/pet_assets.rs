@@ -1,4 +1,4 @@
-/// Embedded 50 studio-grade 450x600 WebP sprites (~2.7 MiB total) for zero-IO native rendering.
+/// Embedded 65 studio-grade 450x600 WebP sprites (~3.5 MiB total) for zero-IO native rendering.
 pub fn builtin_sprite_webp(skin: &str, pose: &str) -> &'static [u8] {
     match (skin, pose) {
         // Default skin
@@ -11,6 +11,9 @@ pub fn builtin_sprite_webp(skin: &str, pose: &str) -> &'static [u8] {
         ("default", "blink") => include_bytes!("../../public/assets/whale-blink.webp"),
         ("default", "ai-busy") => include_bytes!("../../public/assets/whale-ai-busy.webp"),
         ("default", "ai-overheat") => include_bytes!("../../public/assets/whale-ai-overheat.webp"),
+        ("default", "coffee") => include_bytes!("../../public/assets/whale-coffee.webp"),
+        ("default", "chill") => include_bytes!("../../public/assets/whale-chill.webp"),
+        ("default", "night") => include_bytes!("../../public/assets/whale-night.webp"),
         ("default", _) => include_bytes!("../../public/assets/whale-character.webp"),
 
         // Warm assistant skin
@@ -40,6 +43,15 @@ pub fn builtin_sprite_webp(skin: &str, pose: &str) -> &'static [u8] {
         }
         ("warm-assistant", "ai-overheat") => {
             include_bytes!("../../public/assets/skins/warm-assistant/ai-overheat.webp")
+        }
+        ("warm-assistant", "coffee") => {
+            include_bytes!("../../public/assets/skins/warm-assistant/coffee.webp")
+        }
+        ("warm-assistant", "chill") => {
+            include_bytes!("../../public/assets/skins/warm-assistant/chill.webp")
+        }
+        ("warm-assistant", "night") => {
+            include_bytes!("../../public/assets/skins/warm-assistant/night.webp")
         }
         ("warm-assistant", _) => {
             include_bytes!("../../public/assets/skins/warm-assistant/character.webp")
@@ -73,6 +85,15 @@ pub fn builtin_sprite_webp(skin: &str, pose: &str) -> &'static [u8] {
         ("armored-whale", "ai-overheat") => {
             include_bytes!("../../public/assets/skins/armored-whale/ai-overheat.webp")
         }
+        ("armored-whale", "coffee") => {
+            include_bytes!("../../public/assets/skins/armored-whale/coffee.webp")
+        }
+        ("armored-whale", "chill") => {
+            include_bytes!("../../public/assets/skins/armored-whale/chill.webp")
+        }
+        ("armored-whale", "night") => {
+            include_bytes!("../../public/assets/skins/armored-whale/night.webp")
+        }
         ("armored-whale", _) => {
             include_bytes!("../../public/assets/skins/armored-whale/character.webp")
         }
@@ -105,6 +126,15 @@ pub fn builtin_sprite_webp(skin: &str, pose: &str) -> &'static [u8] {
         ("cyber-whale", "ai-overheat") => {
             include_bytes!("../../public/assets/skins/cyber-whale/ai-overheat.webp")
         }
+        ("cyber-whale", "coffee") => {
+            include_bytes!("../../public/assets/skins/cyber-whale/coffee.webp")
+        }
+        ("cyber-whale", "chill") => {
+            include_bytes!("../../public/assets/skins/cyber-whale/chill.webp")
+        }
+        ("cyber-whale", "night") => {
+            include_bytes!("../../public/assets/skins/cyber-whale/night.webp")
+        }
         ("cyber-whale", _) => {
             include_bytes!("../../public/assets/skins/cyber-whale/character.webp")
         }
@@ -136,6 +166,15 @@ pub fn builtin_sprite_webp(skin: &str, pose: &str) -> &'static [u8] {
         }
         ("mecha-whale", "ai-overheat") => {
             include_bytes!("../../public/assets/skins/mecha-whale/ai-overheat.webp")
+        }
+        ("mecha-whale", "coffee") => {
+            include_bytes!("../../public/assets/skins/mecha-whale/coffee.webp")
+        }
+        ("mecha-whale", "chill") => {
+            include_bytes!("../../public/assets/skins/mecha-whale/chill.webp")
+        }
+        ("mecha-whale", "night") => {
+            include_bytes!("../../public/assets/skins/mecha-whale/night.webp")
         }
         ("mecha-whale", _) => {
             include_bytes!("../../public/assets/skins/mecha-whale/character.webp")

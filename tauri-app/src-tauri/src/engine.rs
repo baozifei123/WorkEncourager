@@ -2340,6 +2340,15 @@ impl WorkBankEngine {
         };
 
         let base_skin = self.bank.settings.pet_skin.as_str();
+        let ambient_slot = (now_ms / (5 * 60 * 1000)) % 6;
+        let is_late_night = now_hour >= 21 || now_hour < 5;
+        let is_afternoon_tea = (14..17).contains(&now_hour);
+        let is_rest_reminder = self
+            .pet_reminder
+            .as_ref()
+            .map(|r| r.kind == "rest")
+            .unwrap_or(false);
+
         let base_pose = if self.is_locked && lock_mode != "off" {
             "tired"
         } else if !self.tracking {
@@ -2350,16 +2359,48 @@ impl WorkBankEngine {
             }
         } else if sprint_active {
             "fight"
-        } else if is_payday && pct < 100.0 {
-            "celebrate"
-        } else if overtime_mode {
-            "sprint"
-        } else if pct >= 100.0 {
-            "celebrate"
-        } else if self.is_active {
-            "working"
+        } else if is_rest_reminder {
+            "coffee"
+        } else if !self.is_active {
+            if is_late_night {
+                "night"
+            } else {
+                "wave"
+            }
+        } else if is_late_night {
+            // Cozy late-night companion routine (replaces frantic overtime running)
+            match ambient_slot {
+                0 | 2 | 4 => "night",
+                1 | 3 => "chill",
+                _ => "working",
+            }
+        } else if is_afternoon_tea {
+            // Afternoon gentle companion routine with coffee break
+            match ambient_slot {
+                0 | 3 => "working",
+                1 | 4 => "chill",
+                2 => "coffee",
+                _ => {
+                    if is_payday && pct < 100.0 {
+                        "celebrate"
+                    } else {
+                        "character"
+                    }
+                }
+            }
         } else {
-            "wave"
+            // Calm daytime working & overtime routine (smooth 5-min ambient rotation)
+            match ambient_slot {
+                0 | 2 | 4 => "working",
+                1 | 3 => "chill",
+                _ => {
+                    if is_payday && pct < 100.0 {
+                        "celebrate"
+                    } else {
+                        "character"
+                    }
+                }
+            }
         };
 
         let allow_ai_pose = preview_active

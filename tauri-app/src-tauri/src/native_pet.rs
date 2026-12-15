@@ -1787,20 +1787,18 @@ impl PetWindowCtx {
         let right_txt = if self.state.sprint_active {
             format!("⏱ {}", self.state.sprint_remaining_text)
         } else if self.state.overtime {
-            // Compact integer EXP parsed from today_exp_text ("+693.10 EXP" -> "+693 EXP")
-            let exp_int = self
+            // Compact live 2-decimal EXP without "EXP" suffix ("+693.10 EXP" -> "✦ +693.10")
+            let exp_num = self
                 .state
                 .today_exp_text
-                .trim_start_matches('+')
-                .split('.')
-                .next()
-                .unwrap_or("0")
+                .trim_end_matches("EXP")
                 .trim();
-            if !heat_icon.is_empty() && !self.state.ai_today_text.is_empty() {
-                format!("{heat_icon} +{exp_int} EXP")
+            let prefix = if !heat_icon.is_empty() && !self.state.ai_today_text.is_empty() {
+                heat_icon
             } else {
-                format!("+{exp_int} EXP")
-            }
+                "✦"
+            };
+            format!("{prefix} {exp_num}")
         } else if !self.state.ai_today_text.is_empty() {
             if heat_icon.is_empty() {
                 format!("{}% · {}", self.state.progress, self.state.ai_today_text)
@@ -2484,15 +2482,15 @@ impl PetWindowCtx {
             INTERACT_FEED_COFFEE => {
                 self.fortune_card = None;
                 self.local_bubble = Some((
-                    "咕噜咕噜~ 冰美式续命成功，陪你冲刺！".into(),
+                    "咕噜咕噜~ 冰美式续命成功，陪你稳稳推进！".into(),
                     now + std::time::Duration::from_secs(4),
                 ));
                 self.local_pose_override = Some((
-                    "fight".into(),
-                    now + std::time::Duration::from_millis(2000),
+                    "coffee".into(),
+                    now + std::time::Duration::from_millis(4500),
                 ));
                 self.squash_vel += 5.5;
-                self.spawn_particles(&["☕", "⚡", "✨"]);
+                self.spawn_particles(&["☕", "✨"]);
             }
             _ => {}
         }
