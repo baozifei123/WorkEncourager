@@ -32,12 +32,25 @@ interface ReceiptModalProps {
   careerLabel?: string;
   seasonLabel?: string;
   aiTodaySummary?: ReceiptAiSummary | null;
+  aiHeadline?: string;
+  petSpriteSrc?: string;
   storageWarning: boolean;
   onClose: () => void;
   onNotify?: (msg: string) => void;
 }
 
-function renderReceiptCardBase64(opts: {
+function loadCanvasImage(src?: string): Promise<HTMLImageElement | null> {
+  if (!src) return Promise.resolve(null);
+  return new Promise(resolve => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+async function renderReceiptCardBase64(opts: {
   dateKey: string;
   activeText: string;
   planHours: number;
@@ -46,15 +59,19 @@ function renderReceiptCardBase64(opts: {
   monthMoney: string;
   expText: string;
   aiText?: string;
+  aiHeadline?: string;
+  petSpriteSrc?: string;
   careerLabel: string;
   seasonLabel: string;
   theme: ThemeMode;
   notes: { time?: string; minutes: number; note: string }[];
-}): string {
+}): Promise<string> {
   const width = 880;
   const aiExtraH = opts.aiText ? 84 : 0;
-  const extraH = Math.min(opts.notes.length, 4) * 38 + (opts.notes.length > 0 ? 52 : 0) + aiExtraH;
-  const height = 980 + extraH;
+  const headlineExtraH = opts.aiHeadline ? 58 : 0;
+  const notesExtraH = Math.min(opts.notes.length, 4) * 38 + (opts.notes.length > 0 ? 52 : 0);
+  const spriteExtraH = opts.petSpriteSrc ? 72 : 0;
+  const height = 980 + aiExtraH + headlineExtraH + notesExtraH + spriteExtraH;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -88,7 +105,7 @@ function renderReceiptCardBase64(opts: {
 
   ctx.fillStyle = textSub;
   ctx.font = 'bold 20px Consolas, "Segoe UI", monospace';
-  ctx.fillText('TIME BANK / DAILY SIGN-OFF SLIP', 84, 120);
+  ctx.fillText('WHALE PULSE / DAILY SIGN-OFF SLIP', 84, 120);
 
   ctx.fillStyle = textMain;
   ctx.font = 'bold 46px "Songti SC", "SimSun", "Microsoft YaHei", serif';
@@ -156,6 +173,24 @@ function renderReceiptCardBase64(opts: {
     y += 84;
   }
 
+  if (opts.aiHeadline) {
+    ctx.save();
+    ctx.fillStyle = isCream ? 'rgba(163, 81, 16, 0.10)' : 'rgba(234, 182, 101, 0.14)';
+    ctx.strokeStyle = isCream ? 'rgba(163, 81, 16, 0.35)' : 'rgba(234, 182, 101, 0.42)';
+    ctx.lineWidth = 1.5;
+    const pillW = opts.petSpriteSrc ? width - 310 : width - 168;
+    ctx.beginPath();
+    ctx.roundRect(84, y - 16, pillW, 44, 12);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 21px "Microsoft YaHei UI", "Segoe UI", sans-serif';
+    ctx.fillText(opts.aiHeadline.slice(0, 32), 102, y + 13);
+    ctx.restore();
+    y += 58;
+  }
+
   if (opts.notes.length > 0) {
     ctx.textAlign = 'left';
     ctx.fillStyle = textSub;
@@ -166,15 +201,34 @@ function renderReceiptCardBase64(opts: {
     for (const item of opts.notes.slice(0, 4)) {
       ctx.fillStyle = textMain;
       const line = `${item.time ? `[${item.time}] ` : ''}${item.note} (${item.minutes}m)`;
-      ctx.fillText(line.slice(0, 34), 84, y);
+      ctx.fillText(line.slice(0, 26), 84, y);
       y += 38;
     }
   }
 
+  const petImg = await loadCanvasImage(opts.petSpriteSrc);
+  if (petImg && petImg.naturalWidth > 0 && petImg.naturalHeight > 0) {
+    const maxW = 164;
+    const maxH = 216;
+    const scale = Math.min(maxW / petImg.naturalWidth, maxH / petImg.naturalHeight);
+    const drawW = petImg.naturalWidth * scale;
+    const drawH = petImg.naturalHeight * scale;
+    const drawX = width - 74 - drawW;
+    const drawY = height - 74 - drawH;
+    ctx.save();
+    ctx.shadowColor = isCream ? 'rgba(74, 57, 38, 0.16)' : 'rgba(0, 0, 0, 0.35)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
+    ctx.drawImage(petImg, drawX, drawY, drawW, drawH);
+    ctx.restore();
+  }
+
   ctx.textAlign = 'left';
   ctx.fillStyle = textSub;
-  ctx.font = '21px "Microsoft YaHei UI", "Segoe UI", sans-serif';
-  ctx.fillText('人已下班，未完的事明天再说。数据 100% 离线保存在本机。', 84, height - 92);
+  ctx.font = '20px "Microsoft YaHei UI", "Segoe UI", sans-serif';
+  ctx.fillText('人已下班，未完的事明天再说。', 84, height - 114);
+  ctx.font = '18px "Microsoft YaHei UI", "Segoe UI", sans-serif';
+  ctx.fillText('数据 100% 离线保存在本机 · 鲸脉签发', 84, height - 84);
 
   const dataUrl = canvas.toDataURL('image/png');
   return dataUrl.replace(/^data:image\/png;base64,/, '');
@@ -191,6 +245,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   careerLabel = '工时银行',
   seasonLabel = '本月赛季',
   aiTodaySummary = null,
+  aiHeadline = '',
+  petSpriteSrc,
   storageWarning,
   onClose,
   onNotify,
@@ -220,7 +276,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     : '';
 
   const summaryLines = [
-    `【上班鼓励器 · 今日收工签章】${dateKey}`,
+    `【鲸脉 · 今日收工签章】${dateKey}`,
     `活跃工时：${bankFormatDuration(day.activeSeconds)}（计划 ${day.dayHours}h）`,
     `其中加班：${bankFormatDuration(overtimeSec)}`,
     `今日参考：${bankFormatMoney(todayEarned, 2, maskMode)}`,
@@ -261,7 +317,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const handleSavePng = async () => {
     setSavingPng(true);
     try {
-      const base64Data = renderReceiptCardBase64({
+      const base64Data = await renderReceiptCardBase64({
         dateKey,
         activeText: bankFormatDuration(day.activeSeconds),
         planHours: day.dayHours,
@@ -270,6 +326,8 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         monthMoney: bankFormatMoney(monthAmount, 2, maskMode),
         expText: `+${expGained.toFixed(1)} EXP`,
         aiText: hasAiSummary ? aiRowText : undefined,
+        aiHeadline: aiHeadline || undefined,
+        petSpriteSrc,
         careerLabel,
         seasonLabel,
         theme,
@@ -333,7 +391,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         </div>
 
         <div className={`relative z-10 font-ledger-mono text-[10px] font-bold tracking-[0.22em] ${mutedText}`}>
-          TIME BANK / DAILY SLIP
+          WHALE PULSE / DAILY SLIP
         </div>
         <h3 className="relative z-10 font-ledger-serif text-xl font-bold mt-1 mb-0.5 tracking-wide">
           今日收工凭证
@@ -388,6 +446,25 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
             )}
           </tbody>
         </table>
+
+        {aiHeadline && (
+          <div
+            className={`relative z-10 mt-2.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium flex items-center justify-between gap-2 ${
+              theme === 'cream'
+                ? 'bg-[#f4e6ce]/80 border-[#dfb474] text-[#8a420d]'
+                : 'bg-[#e6eef8] border-[#b7cbe2] text-[#24486b]'
+            }`}
+          >
+            <span className="truncate">{aiHeadline}</span>
+            {petSpriteSrc && (
+              <img
+                src={petSpriteSrc}
+                alt="今日陪伴小鲸"
+                className="w-7 h-7 object-contain shrink-0 -my-1"
+              />
+            )}
+          </div>
+        )}
 
         {manualNotes.length > 0 && (
           <div className="relative z-10 mt-3">

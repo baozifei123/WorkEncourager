@@ -53,6 +53,15 @@ pub struct AiTokenSnapshot {
 
 #[derive(Serialize, Default, Clone)]
 #[serde(rename_all = "camelCase")]
+pub struct AiDailyBucket {
+    pub date: String,
+    pub requests: u64,
+    pub total_tokens: u64,
+    pub cost_usd: f64,
+}
+
+#[derive(Serialize, Default, Clone)]
+#[serde(rename_all = "camelCase")]
 pub struct AiPeriodSummary {
     pub available: bool,
     pub db_path: String,
@@ -61,6 +70,7 @@ pub struct AiPeriodSummary {
     pub end_date: String,
     pub active_days: u64,
     pub totals: AiWindowStats,
+    pub daily: Vec<AiDailyBucket>,
     pub top_apps: Vec<AiBreakdownItem>,
     pub top_models: Vec<AiBreakdownItem>,
 }
@@ -492,6 +502,7 @@ pub fn load_ai_token_period_summary(
 
     let mut totals = AiWindowStats::default();
     let mut covered_dates: HashSet<String> = HashSet::new();
+    let mut daily_map: HashMap<String, AiDailyBucket> = HashMap::new();
     let mut app_map: HashMap<String, AiBreakdownItem> = HashMap::new();
     let mut model_map: HashMap<String, AiBreakdownItem> = HashMap::new();
 
@@ -503,14 +514,37 @@ pub fn load_ai_token_period_summary(
             add_window(&mut totals, &win);
         }
 
-        if let Ok(mut stmt) = conn.prepare(
-            "SELECT DISTINCT date(created_at, 'unixepoch', 'localtime') \
+        let daily_sql = format!(
+            "SELECT \
+                date(created_at, 'unixepoch', 'localtime') AS dk, \
+                COUNT(*), \
+                COALESCE(SUM({tot}), 0), \
+                COALESCE(SUM(CAST(COALESCE(total_cost_usd, '0') AS REAL)), 0.0) \
              FROM proxy_request_logs \
-             WHERE created_at >= ?1 AND created_at < ?2",
-        ) {
-            if let Ok(rows) = stmt.query_map(params![start_ts, end_ts], |r| r.get::<_, String>(0)) {
-                for dk in rows.flatten() {
-                    covered_dates.insert(dk);
+             WHERE created_at >= ?1 AND created_at < ?2 \
+             GROUP BY dk",
+            tot = total_tokens_expr(has_sem),
+        );
+        if let Ok(mut stmt) = conn.prepare(&daily_sql) {
+            if let Ok(rows) = stmt.query_map(params![start_ts, end_ts], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    to_u64(r.get::<_, i64>(1)?),
+                    to_u64(r.get::<_, i64>(2)?),
+                    r.get::<_, f64>(3)?.max(0.0),
+                ))
+            }) {
+                for (dk, reqs, toks, cost) in rows.flatten() {
+                    covered_dates.insert(dk.clone());
+                    let entry = daily_map.entry(dk.clone()).or_insert_with(|| AiDailyBucket {
+                        date: dk,
+                        requests: 0,
+                        total_tokens: 0,
+                        cost_usd: 0.0,
+                    });
+                    entry.requests = entry.requests.saturating_add(reqs);
+                    entry.total_tokens = entry.total_tokens.saturating_add(toks);
+                    entry.cost_usd += cost;
                 }
             }
         }
@@ -588,7 +622,16 @@ pub fn load_ai_token_period_summary(
                     if covered_dates.contains(&dk) {
                         continue;
                     }
-                    rollup_dates.insert(dk);
+                    rollup_dates.insert(dk.clone());
+                    let d_entry = daily_map.entry(dk.clone()).or_insert_with(|| AiDailyBucket {
+                        date: dk,
+                        requests: 0,
+                        total_tokens: 0,
+                        cost_usd: 0.0,
+                    });
+                    d_entry.requests = d_entry.requests.saturating_add(reqs);
+                    d_entry.total_tokens = d_entry.total_tokens.saturating_add(tot);
+                    d_entry.cost_usd += cost;
                     add_window(
                         &mut totals,
                         &AiWindowStats {
@@ -609,6 +652,9 @@ pub fn load_ai_token_period_summary(
         }
     }
 
+    let mut daily: Vec<AiDailyBucket> = daily_map.into_values().collect();
+    daily.sort_by(|a, b| a.date.cmp(&b.date));
+
     AiPeriodSummary {
         available: true,
         db_path,
@@ -617,6 +663,7 @@ pub fn load_ai_token_period_summary(
         end_date,
         active_days: covered_dates.len() as u64,
         totals,
+        daily,
         top_apps: top_n_from_map(app_map, 3),
         top_models: top_n_from_map(model_map, 3),
     }
@@ -745,6 +792,9 @@ mod tests {
         assert_eq!(period.totals.requests, 2 + 5);
         assert_eq!(period.totals.total_tokens, 3750 + 4500);
         assert!((period.totals.cost_usd - 7.75).abs() < 1e-6);
+        assert_eq!(period.daily.len(), 2);
+        assert_eq!(period.daily[0].date, "2026-12-10");
+        assert_eq!(period.daily[0].total_tokens, 4500);
         assert_eq!(period.top_apps[0].name, "agy");
 
         let _ = fs::remove_file(&db_file);

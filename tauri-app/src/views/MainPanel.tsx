@@ -42,6 +42,7 @@ import {
   bankAiAutoArmor,
   bankAiHeatLevel,
   bankAiHeatSensitivity,
+  bankAiLeverageRatio,
   bankAiPetReaction,
   bankAiTodayMilestoneIndex,
   bankAiTokenEnabled,
@@ -76,6 +77,7 @@ import {
   bankProgressGlow,
   bankProgressPercent,
   bankResolveAiPetVisual,
+  bankResolveEffectiveTheme,
   bankRestReminder,
   bankSeasonProfile,
   bankSnapshotForDate,
@@ -100,6 +102,7 @@ import {
   getThemeBackgroundStyle,
   getThemeTokens,
   resolveSkinAvatarSrc,
+  resolveSkinPoseSrc,
 } from '../components/theme';
 
 interface InputSample {
@@ -387,7 +390,7 @@ export const MainPanel: React.FC = () => {
           petScale: bankPetScale(currentBank.settings),
           petEdgeHide: Boolean(currentBank.settings.petEdgeHide),
           bubble,
-          theme: currentBank.settings.theme ?? 'deep',
+          theme: bankResolveEffectiveTheme(currentBank.settings, now),
           countdownText: formatEndCountdown(currentBank.settings.endTime, trackingRef.current),
           paydayText: paydayInfo.enabled ? paydayInfo.label : '',
           isPayday: paydayInfo.isPayday,
@@ -554,10 +557,14 @@ export const MainPanel: React.FC = () => {
             typeof merged.settings.petY === 'number' &&
             Number.isFinite(merged.settings.petY)
           ) {
-            void invoke('position_pet_window', {
-              x: Math.round(merged.settings.petX),
-              y: Math.round(merged.settings.petY),
-            }).catch(() => {});
+            if (merged.settings.petX <= -16000 || merged.settings.petY <= -16000) {
+              void invoke('reset_pet_position').catch(() => {});
+            } else {
+              void invoke('position_pet_window', {
+                x: Math.round(merged.settings.petX),
+                y: Math.round(merged.settings.petY),
+              }).catch(() => {});
+            }
           }
           if (res.from_backup) {
             showToast('主账本已从 .bak 备份安全恢复');
@@ -623,7 +630,7 @@ export const MainPanel: React.FC = () => {
       } else if (action.startsWith('set-theme:')) {
         const nextTheme = action.slice('set-theme:'.length) as ThemeMode;
         if (nextTheme === 'deep' || nextTheme === 'cream' || nextTheme === 'glass') {
-          updateSettings({ theme: nextTheme });
+          updateSettings({ theme: nextTheme, autoThemeByTime: false });
           showToast(`界面主题已切换：${THEME_LABELS[nextTheme]}`);
         }
       } else if (action.startsWith('set-scale:')) {
@@ -699,15 +706,22 @@ export const MainPanel: React.FC = () => {
             // ignore
           }
         }
-        if (x !== null && y !== null) {
+        if (x !== null && y !== null && x > -16000 && y > -16000) {
           updateSettings({ petX: x, petY: y });
         }
+      }
+    });
+
+    const unlistenPetVisiblePromise = listen<boolean>('workbank:pet-visible', event => {
+      if (mounted && typeof event.payload === 'boolean') {
+        setPetVisible(event.payload);
       }
     });
 
     return () => {
       mounted = false;
       void unlistenPromise.then(fn => fn());
+      void unlistenPetVisiblePromise.then(fn => fn());
     };
   }, [showToast, updateSettings]);
 
@@ -925,6 +939,7 @@ export const MainPanel: React.FC = () => {
     bank.settings.miniMode,
     bank.settings.miniInfo,
     bank.settings.theme,
+    bank.settings.autoThemeByTime,
     bank.settings.motion,
     bank.settings.endTime,
     bank.settings.petScale,
@@ -1167,7 +1182,7 @@ export const MainPanel: React.FC = () => {
     seenGoalsRef.current = { day: todayKey, count };
   }, [goalProgress.unlocked, todayKey, tracking, triggerBarSparkle]);
 
-  const theme: ThemeMode = bank.settings.theme ?? 'deep';
+  const theme: ThemeMode = bankResolveEffectiveTheme(bank.settings, nowMs);
   const themeClasses = getThemeTokens(theme);
   const themeAlpha = bankThemeAlpha(bank.settings)[theme];
 
@@ -1253,7 +1268,7 @@ export const MainPanel: React.FC = () => {
   const handleExportCsv = async () => {
     try {
       const saved = await invoke<string | null>('export_text_file', {
-        defaultName: `工时银行_${todayKey}.csv`,
+        defaultName: `鲸脉工时账本_${todayKey}.csv`,
         filterName: 'CSV 表格',
         extension: 'csv',
         content: bankToCsv(bank.days),
@@ -1423,6 +1438,30 @@ export const MainPanel: React.FC = () => {
     showToast(`已开启 ${mins} 分钟专注冲刺`);
   };
 
+  const receiptPetSpriteSrc = useMemo(() => {
+    const baseSkin: PetSkinId = bank.settings.petSkin ?? 'default';
+    if (baseSkin === 'custom' && customPetImage) return customPetImage;
+    const aiUsed = aiTokenEnabled && aiSnapshot?.available && aiSnapshot.today.totalTokens > 0;
+    const useArmor =
+      aiUsed &&
+      bankAiAutoArmor(bank.settings) &&
+      (baseSkin === 'default' || baseSkin === 'warm-assistant' || baseSkin === 'armored-whale');
+    const chosenSkin: PetSkinId = useArmor ? 'cyber-whale' : baseSkin;
+    return resolveSkinPoseSrc(chosenSkin, 'celebrate', customPetImage);
+  }, [bank.settings, customPetImage, aiTokenEnabled, aiSnapshot]);
+
+  const receiptAiHeadline = useMemo(() => {
+    if (!aiTokenEnabled || !aiSnapshot?.available || aiSnapshot.today.totalTokens <= 0) return '';
+    const topModel = aiSnapshot.topModels[0]?.name;
+    const lev = bankAiLeverageRatio(aiSnapshot.today.costUsd, todayEarned, usdToCnyRate);
+    if (maskMode === 'full') {
+      return topModel ? `今日 AI 主力：${topModel}` : '今日已启用 AI 算力协同';
+    }
+    const parts: string[] = [];
+    if (lev !== null) parts.push(`今日算力杠杆 ${lev.toFixed(1)}×`);
+    if (topModel) parts.push(`主力 ${topModel}`);
+    return parts.join(' · ');
+  }, [aiTokenEnabled, aiSnapshot, todayEarned, usdToCnyRate, maskMode]);
   const activeSkin = bank.settings.petSkin ?? 'default';
   const headerAvatar = resolveSkinAvatarSrc(activeSkin, customPetImage);
 
@@ -1510,7 +1549,7 @@ export const MainPanel: React.FC = () => {
                   data-tauri-drag-region
                   className="text-[13px] font-bold tracking-wide leading-tight truncate"
                 >
-                  工时银行
+                  鲸脉
                 </h1>
                 {paydayInfo.enabled ? (
                   <span
@@ -1526,7 +1565,7 @@ export const MainPanel: React.FC = () => {
                     data-tauri-drag-region
                     className={`font-ledger-mono text-[9px] tracking-[0.14em] uppercase ${themeClasses.muted}`}
                   >
-                    TIME BANK
+                    WHALE PULSE
                   </span>
                 )}
               </div>
@@ -2082,6 +2121,7 @@ export const MainPanel: React.FC = () => {
           {tab === 'settings' && (
             <SettingsTab
               settings={bank.settings}
+              effectiveTheme={theme}
               todayKey={todayKey}
               themeClasses={themeClasses}
               petVisible={petVisible}
@@ -2095,6 +2135,12 @@ export const MainPanel: React.FC = () => {
               onTogglePetVisible={visible => {
                 setPetVisible(visible);
                 void invoke('set_pet_visible', { visible }).catch(() => {});
+              }}
+              onResetPetPosition={() => {
+                setPetVisible(true);
+                void invoke('reset_pet_position')
+                  .then(() => showToast('已将桌面小鲸召回主屏右下角！'))
+                  .catch(() => {});
               }}
               onToggleAutoLaunch={enabled => void handleToggleAutoLaunch(enabled)}
               onImportCustomPetImage={() => void handleImportCustomPetImage()}
@@ -2169,6 +2215,8 @@ export const MainPanel: React.FC = () => {
                 }
               : null
           }
+          aiHeadline={receiptAiHeadline}
+          petSpriteSrc={receiptPetSpriteSrc}
           storageWarning={Boolean(fatalError)}
           onClose={() => setReceiptOpen(false)}
           onNotify={showToast}

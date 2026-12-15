@@ -38,6 +38,7 @@ interface HistoryTabProps {
 }
 
 type PeriodMode = 'week' | 'month';
+type ChartMetric = 'hours' | 'tokens';
 type SortField = 'date' | 'active' | 'overtime' | 'amount';
 
 const WEEKDAY_NAMES = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
@@ -77,6 +78,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   const [sortField, setSortField] = useState<SortField>('date');
   const [sortAsc, setSortAsc] = useState<boolean>(false);
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+  const [chartMetric, setChartMetric] = useState<ChartMetric>('hours');
   const [aiPeriod, setAiPeriod] = useState<AiPeriodSummary | null>(null);
 
   const range: PeriodRange = useMemo(() => {
@@ -126,6 +128,30 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
     }
     return max;
   }, [dateList, days]);
+
+  const aiDailyMap = useMemo(() => {
+    const map: Record<string, { requests: number; totalTokens: number; costUsd: number }> = {};
+    for (const item of aiPeriod?.daily ?? []) {
+      map[item.date] = {
+        requests: item.requests,
+        totalTokens: item.totalTokens,
+        costUsd: item.costUsd,
+      };
+    }
+    return map;
+  }, [aiPeriod?.daily]);
+
+  const maxDailyTokens = useMemo(() => {
+    let max = 0;
+    for (const d of dateList) {
+      const tok = aiDailyMap[d]?.totalTokens ?? 0;
+      if (tok > max) max = tok;
+    }
+    return max;
+  }, [dateList, aiDailyMap]);
+
+  const aiChartAvailable = Boolean(aiTokenEnabled && aiPeriod?.available);
+  const effectiveChartMetric: ChartMetric = aiChartAvailable ? chartMetric : 'hours';
 
   const maxWeekdayAvg = useMemo(() => {
     let max = 0;
@@ -397,30 +423,67 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
         </section>
       )}
 
-      {/* Daily Active Hours Bar Chart */}
+      {/* Daily Active Hours / AI Tokens Bar Chart */}
       <section className={`rounded-2xl border p-3.5 space-y-2 ${themeClasses.card}`}>
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold">每日活跃工时</h3>
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className="text-xs font-semibold shrink-0">
+              {effectiveChartMetric === 'tokens' ? '每日 AI 算力' : '每日活跃工时'}
+            </h3>
+            {aiChartAvailable && (
+              <div className={`inline-flex rounded-lg p-0.5 text-[10px] shrink-0 ${themeClasses.subtleBg}`}>
+                {(
+                  [
+                    ['hours', '工时'],
+                    ['tokens', '算力'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setChartMetric(id)}
+                    className={`px-1.5 py-0.5 rounded-md cursor-pointer transition ${
+                      effectiveChartMetric === id ? themeClasses.btnActive : themeClasses.sub
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <span className={`font-ledger-mono text-[10px] truncate ${themeClasses.sub}`}>
-            {hoveredDate
-              ? hoveredRecord
-                ? `${hoveredDate} · ${(hoveredRecord.activeSeconds / 3600).toFixed(2)}h · 班 ${(bankOvertime(hoveredRecord) / 3600).toFixed(1)}h · ${bankFormatMoney(bankDayAmount(hoveredRecord), 2, maskMode)}`
-                : `${hoveredDate} · 无记录`
-              : `峰值 ${(maxSeconds / 3600).toFixed(2)}h · 悬停查看`}
+            {effectiveChartMetric === 'tokens'
+              ? hoveredDate
+                ? aiDailyMap[hoveredDate]
+                  ? `${hoveredDate} · ${bankFormatTokens(aiDailyMap[hoveredDate].totalTokens)} · ${aiDailyMap[hoveredDate].requests}次 · ${bankFormatUsd(aiDailyMap[hoveredDate].costUsd, maskMode)}`
+                  : `${hoveredDate} · 无调用`
+                : `峰值 ${bankFormatTokens(maxDailyTokens)} · 悬停查看`
+              : hoveredDate
+                ? hoveredRecord
+                  ? `${hoveredDate} · ${(hoveredRecord.activeSeconds / 3600).toFixed(2)}h · 班 ${(bankOvertime(hoveredRecord) / 3600).toFixed(1)}h · ${bankFormatMoney(bankDayAmount(hoveredRecord), 2, maskMode)}`
+                  : `${hoveredDate} · 无记录`
+                : `峰值 ${(maxSeconds / 3600).toFixed(2)}h · 悬停查看`}
           </span>
         </div>
 
         <div className="h-24 flex items-end gap-[3px] pt-2 pb-1">
           {dateList.map(dateKey => {
             const rec = days[dateKey];
-            const sec = rec?.activeSeconds ?? 0;
+            const aiRec = aiDailyMap[dateKey];
+            const val = effectiveChartMetric === 'tokens' ? (aiRec?.totalTokens ?? 0) : (rec?.activeSeconds ?? 0);
+            const maxVal = effectiveChartMetric === 'tokens' ? maxDailyTokens : maxSeconds;
             const heightPct =
-              maxSeconds > 0 ? Math.max(sec > 0 ? 7 : 0, Math.round((sec / maxSeconds) * 100)) : 0;
+              maxVal > 0 ? Math.max(val > 0 ? 7 : 0, Math.round((val / maxVal) * 100)) : 0;
             const dayNum = Number(dateKey.slice(8, 10));
             const showLabel =
               periodMode === 'week' || dayNum === 1 || dayNum % 5 === 0 || dayNum === dateList.length;
             const isHovered = hoveredDate === dateKey;
             const isToday = dateKey === todayKey;
+            const barTitle =
+              effectiveChartMetric === 'tokens'
+                ? `${dateKey} ${aiRec ? `${bankFormatTokens(aiRec.totalTokens)} (${aiRec.requests}次)` : '无调用'}`
+                : `${dateKey} ${rec ? `活跃 ${bankFormatDuration(rec.activeSeconds)}` : '暂无记录'}`;
             return (
               <button
                 key={dateKey}
@@ -428,19 +491,19 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
                 onMouseEnter={() => setHoveredDate(dateKey)}
                 onFocus={() => setHoveredDate(dateKey)}
                 onMouseLeave={() => setHoveredDate(prev => (prev === dateKey ? null : prev))}
-                title={`${dateKey} ${rec ? `活跃 ${bankFormatDuration(sec)}` : '暂无记录'}`}
+                title={barTitle}
                 className="flex-1 h-full flex flex-col items-center justify-end gap-1 group cursor-pointer"
               >
                 <div className="w-full flex-1 flex items-end justify-center">
                   <div
                     className={`w-full max-w-[16px] rounded-t transition-all ${
-                      sec > 0
+                      val > 0
                         ? isHovered || isToday
                           ? themeClasses.chartBarActive
                           : themeClasses.chartBar
                         : `${themeClasses.chartBarEmpty} h-[2px]`
                     }`}
-                    style={sec > 0 ? { height: `${heightPct}%` } : undefined}
+                    style={val > 0 ? { height: `${heightPct}%` } : undefined}
                   />
                 </div>
                 <span

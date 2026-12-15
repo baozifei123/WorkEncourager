@@ -177,6 +177,29 @@ body.pet-mode #root {
   animation: floatActive 2.2s ease-in-out infinite;
 }
 
+/* Silky 0.38s morph sheen when swapping skins / auto-equipping cyber or mecha armor */
+@keyframes petMorphIn {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.92);
+    filter: brightness(1.38) drop-shadow(0 0 10px rgba(125, 211, 252, 0.55));
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.03);
+    filter: brightness(1.1) drop-shadow(0 3px 8px rgba(125, 211, 252, 0.28));
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: brightness(1) drop-shadow(0 3px 6px rgba(0, 0, 0, 0.16));
+  }
+}
+
+.pet-morph-in {
+  animation: petMorphIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @keyframes pillOverheatGlow {
   0%,
   100% {

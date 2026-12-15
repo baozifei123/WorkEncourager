@@ -43,6 +43,7 @@ import {
   bankPetSpriteUrl,
   bankPreviousRange,
   bankResolveAiPetVisual,
+  bankResolveEffectiveTheme,
   bankSeasonProfile,
   bankSnapshotForDate,
   bankThemeAlpha,
@@ -351,9 +352,11 @@ describe('bankCore', () => {
       expect(bankPetSpriteUrl('armored-whale', 'sprint')).toBe('/assets/skins/armored-whale/sprint.png');
       expect(bankPetSpriteUrl('custom', 'working', 'data:image/png;base64,AAA')).toBe('data:image/png;base64,AAA');
 
-      expect(bankPetAvatarUrl('default')).toBe('/assets/whale-face.png');
+      expect(bankPetAvatarUrl('default')).toBe('/assets/whale-character.png');
       expect(bankPetAvatarUrl('warm-assistant')).toBe('/assets/skins/warm-assistant/character.png');
       expect(bankPetAvatarUrl('armored-whale')).toBe('/assets/skins/armored-whale/character.png');
+      expect(bankPetAvatarUrl('cyber-whale')).toBe('/assets/skins/cyber-whale/character.png');
+      expect(bankPetAvatarUrl('mecha-whale')).toBe('/assets/skins/mecha-whale/character.png');
     });
 
     it('computes payday countdown across month boundaries and short months', () => {
@@ -530,6 +533,17 @@ describe('bankCore', () => {
         skin: 'default',
         pose: 'tired',
       });
+    });
+
+    it('resolves day/night automatic theme schedule cleanly without hijacking manual mode', () => {
+      const morning = new Date(2026, 11, 15, 9, 30).getTime();
+      const dusk = new Date(2026, 11, 15, 18, 30).getTime();
+      const early = new Date(2026, 11, 15, 7, 59).getTime();
+
+      expect(bankResolveEffectiveTheme({ theme: 'glass', autoThemeByTime: false }, morning)).toBe('glass');
+      expect(bankResolveEffectiveTheme({ theme: 'deep', autoThemeByTime: true }, morning)).toBe('cream');
+      expect(bankResolveEffectiveTheme({ theme: 'cream', autoThemeByTime: true }, dusk)).toBe('deep');
+      expect(bankResolveEffectiveTheme({ theme: 'cream', autoThemeByTime: true }, early)).toBe('deep');
     });
   });
 });

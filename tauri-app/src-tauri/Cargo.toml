@@ -1,7 +1,7 @@
 [package]
 name = "work-encourager"
-version = "2.3.0"
-description = "上班鼓励器 · 工时银行（Tauri v2 原生桌面版）"
+version = "2.4.0"
+description = "鲸脉 · WhalePulse — 本地离线工时银行与 AI 算力桌宠"
 authors = ["WorkEncourager"]
 edition = "2021"
 

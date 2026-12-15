@@ -152,7 +152,7 @@ export function resolveSkinAvatarSrc(
     return { src: customImage, cropTop: false };
   }
   if (safeSkin === 'default') {
-    return { src: '/assets/whale-face.png', cropTop: false };
+    return { src: '/assets/whale-character.png', cropTop: true };
   }
   const basePath = PET_SKINS[safeSkin]?.basePath || '/assets';
   return { src: `${basePath}/character.png`, cropTop: true };

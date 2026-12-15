@@ -144,6 +144,7 @@ export const PetWindow: React.FC = () => {
   const [hovered, setHovered] = useState(false);
   const [hoverCardVisible, setHoverCardVisible] = useState(false);
   const [bouncing, setBouncing] = useState(false);
+  const [morphing, setMorphing] = useState(false);
   const [sparkling, setSparkling] = useState(false);
   const [tempPose, setTempPose] = useState<{ pose: string; until: number } | null>(null);
   const [levelUpBubble, setLevelUpBubble] = useState('');
@@ -174,6 +175,8 @@ export const PetWindow: React.FC = () => {
   const prevAiOverheatSeqRef = useRef<number | null>(null);
   const particleSeqRef = useRef<number>(1);
   const expandedRef = useRef<boolean>(false);
+  const prevSkinRef = useRef<PetSkinId>(DEFAULT_SNAP.skin);
+  const morphTimerRef = useRef<number | null>(null);
   const snapRef = useRef<PetSnapshot>(snap);
   snapRef.current = snap;
   const dockedSideRef = useRef<'left' | 'right' | null>(dockedSide);
@@ -259,10 +262,15 @@ export const PetWindow: React.FC = () => {
     if (isTuckedRef.current || expandedRef.current) return;
     try {
       const pos = await invoke<{ x: number; y: number } | null>('get_pet_position');
-      const action = pos ? `pet-moved:${pos.x},${pos.y}` : 'pet-moved';
-      await invoke('trigger_action_from_pet', { action });
+      if (!pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
+        return;
+      }
+      if (pos.x <= -16000 || pos.y <= -16000) {
+        return;
+      }
+      await invoke('trigger_action_from_pet', { action: `pet-moved:${pos.x},${pos.y}` });
     } catch {
-      void invoke('trigger_action_from_pet', { action: 'pet-moved' }).catch(() => {});
+      return;
     }
     if (snapRef.current.petEdgeHide) {
       try {
@@ -278,6 +286,23 @@ export const PetWindow: React.FC = () => {
 
   const petScale = snap.petScale === 0.8 || snap.petScale === 1.25 ? snap.petScale : 1;
   const needsExpanded = Boolean(snap.petReminder || activeFortune);
+
+  useEffect(() => {
+    if (prevSkinRef.current !== snap.skin) {
+      prevSkinRef.current = snap.skin;
+      if (snap.motion !== false) {
+        if (morphTimerRef.current) window.clearTimeout(morphTimerRef.current);
+        setMorphing(false);
+        window.requestAnimationFrame(() => {
+          setMorphing(true);
+          morphTimerRef.current = window.setTimeout(() => {
+            setMorphing(false);
+            morphTimerRef.current = null;
+          }, 420);
+        });
+      }
+    }
+  }, [snap.skin, snap.motion]);
 
   useEffect(() => {
     if (expandedRef.current === needsExpanded) return;
@@ -408,6 +433,7 @@ export const PetWindow: React.FC = () => {
       if (tuckTimerRef.current) window.clearTimeout(tuckTimerRef.current);
       if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
       if (bounceTimerRef.current) window.clearTimeout(bounceTimerRef.current);
+      if (morphTimerRef.current) window.clearTimeout(morphTimerRef.current);
       if (sparkleTimerRef.current) window.clearTimeout(sparkleTimerRef.current);
       if (tempPoseTimerRef.current) window.clearTimeout(tempPoseTimerRef.current);
       if (moveDebounceRef.current) window.clearTimeout(moveDebounceRef.current);
@@ -937,7 +963,7 @@ export const PetWindow: React.FC = () => {
             style={{ width: `${imgW}px`, height: `${imgH}px` }}
             className={`object-contain drop-shadow-[0_3px_6px_rgba(0,0,0,0.16)] ${
               isCustomSkin ? 'rounded-2xl' : ''
-            }`}
+            } ${morphing && motionEnabled ? 'pet-morph-in' : ''}`}
             onError={e => {
               (e.currentTarget as HTMLImageElement).src = '/assets/whale-character.png';
             }}

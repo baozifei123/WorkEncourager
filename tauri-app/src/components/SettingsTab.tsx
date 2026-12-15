@@ -35,6 +35,7 @@ import { THEME_META, ThemeTokens, resolveSkinAvatarSrc } from './theme';
 
 interface SettingsTabProps {
   settings: BankSettings;
+  effectiveTheme: ThemeMode;
   todayKey: string;
   themeClasses: ThemeTokens;
   petVisible: boolean;
@@ -46,6 +47,7 @@ interface SettingsTabProps {
   unlockedGlows: Record<ProgressGlowId, { unlocked: boolean; requirement: string }>;
   onUpdateSettings: (patch: Partial<BankSettings>) => void;
   onTogglePetVisible: (visible: boolean) => void;
+  onResetPetPosition: () => void;
   onToggleAutoLaunch: (enabled: boolean) => void;
   onImportCustomPetImage: () => void;
   onClearCustomPetImage: () => void;
@@ -84,6 +86,7 @@ function nextMonthKey(monthKey: string): string {
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   settings,
+  effectiveTheme,
   todayKey,
   themeClasses,
   petVisible,
@@ -95,6 +98,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   unlockedGlows,
   onUpdateSettings,
   onTogglePetVisible,
+  onResetPetPosition,
   onToggleAutoLaunch,
   onImportCustomPetImage,
   onClearCustomPetImage,
@@ -112,7 +116,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [overrideHours, setOverrideHours] = useState<string>('0');
 
   const calcMode: CalculationMode = settings.calculationMode === 'days' ? 'days' : 'hours';
-  const theme: ThemeMode = settings.theme ?? 'deep';
+  const theme: ThemeMode = effectiveTheme;
+  const autoThemeByTime = Boolean(settings.autoThemeByTime);
   const activeSkin: PetSkinId = settings.petSkin ?? 'default';
   const themeAlpha = bankThemeAlpha(settings);
   const currentAlpha = themeAlpha[theme];
@@ -197,7 +202,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <button
                 key={t}
                 type="button"
-                onClick={() => onUpdateSettings({ theme: t })}
+                onClick={() => onUpdateSettings({ theme: t, autoThemeByTime: false })}
                 className={`relative text-left rounded-xl border p-2 cursor-pointer transition ${
                   selected
                     ? `ring-2 ring-current ${themeClasses.accent} ${themeClasses.border}`
@@ -251,6 +256,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             );
           })}
         </div>
+
+        <label className="flex items-center justify-between gap-2 cursor-pointer pt-0.5">
+          <span className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={autoThemeByTime}
+              onChange={e => onUpdateSettings({ autoThemeByTime: e.target.checked })}
+            />
+            <span>昼夜自动切换主题（08:00–18:30 围裙纸 · 夜间深海存折）</span>
+          </span>
+          {autoThemeByTime && (
+            <span className={`text-[10px] font-ledger-mono shrink-0 ${themeClasses.accentText}`}>
+              自动中
+            </span>
+          )}
+        </label>
 
         <label className="block space-y-1 pt-0.5">
           <div className="flex justify-between text-[11px]">
@@ -398,31 +419,41 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </label>
         </div>
 
-        <div className="flex flex-wrap gap-x-4 gap-y-2">
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={petVisible}
-              onChange={e => onTogglePetVisible(e.target.checked)}
-            />
-            <span>显示桌面小鲸</span>
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={settings.petOnTop !== false}
-              onChange={e => onUpdateSettings({ petOnTop: e.target.checked })}
-            />
-            <span>桌宠置顶</span>
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={!!settings.petEdgeHide}
-              onChange={e => onUpdateSettings({ petEdgeHide: e.target.checked })}
-            />
-            <span>拖到边缘自动半藏</span>
-          </label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={petVisible}
+                onChange={e => onTogglePetVisible(e.target.checked)}
+              />
+              <span>显示桌面小鲸</span>
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.petOnTop !== false}
+                onChange={e => onUpdateSettings({ petOnTop: e.target.checked })}
+              />
+              <span>桌宠置顶</span>
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={!!settings.petEdgeHide}
+                onChange={e => onUpdateSettings({ petEdgeHide: e.target.checked })}
+              />
+              <span>拖到边缘自动半藏</span>
+            </label>
+          </div>
+          <button
+            type="button"
+            onClick={onResetPetPosition}
+            title="将桌面小鲸立即召回到主屏幕右下角（解决多屏或 Win+D 后看不见）"
+            className={`px-2.5 py-1 rounded-lg text-[11px] flex items-center gap-1 shrink-0 cursor-pointer transition ${themeClasses.btn}`}
+          >
+            <RotateCcw size={11} /> 召回桌宠
+          </button>
         </div>
       </section>
 

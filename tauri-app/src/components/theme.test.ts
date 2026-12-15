@@ -24,10 +24,10 @@ describe('theme & skin asset resolvers', () => {
     );
   });
 
-  it('resolves avatar previews with head-crop flag for extended skins', () => {
+  it('resolves HD bust avatar previews with head-crop flag for all built-in skins', () => {
     expect(resolveSkinAvatarSrc('default')).toEqual({
-      src: '/assets/whale-face.png',
-      cropTop: false,
+      src: '/assets/whale-character.png',
+      cropTop: true,
     });
     expect(resolveSkinAvatarSrc('warm-assistant')).toEqual({
       src: '/assets/skins/warm-assistant/character.png',
@@ -35,6 +35,14 @@ describe('theme & skin asset resolvers', () => {
     });
     expect(resolveSkinAvatarSrc('armored-whale')).toEqual({
       src: '/assets/skins/armored-whale/character.png',
+      cropTop: true,
+    });
+    expect(resolveSkinAvatarSrc('cyber-whale')).toEqual({
+      src: '/assets/skins/cyber-whale/character.png',
+      cropTop: true,
+    });
+    expect(resolveSkinAvatarSrc('mecha-whale')).toEqual({
+      src: '/assets/skins/mecha-whale/character.png',
       cropTop: true,
     });
   });

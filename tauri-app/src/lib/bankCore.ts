@@ -71,6 +71,7 @@ export interface BankSettings {
   restReminderMinutes?: number;
   customGoals?: string;
   theme?: ThemeMode;
+  autoThemeByTime?: boolean;
   themeAlpha?: ThemeAlpha;
   alwaysOnTop?: boolean;
   petOnTop?: boolean;
@@ -265,6 +266,7 @@ export function defaultSettings(): BankSettings {
     restReminderMinutes: 45,
     customGoals: '',
     theme: 'deep',
+    autoThemeByTime: false,
     themeAlpha: { ...THEME_DEFAULT_ALPHA },
     alwaysOnTop: false,
     petOnTop: true,
@@ -297,6 +299,23 @@ export function bankThemeAlpha(settings?: Partial<BankSettings>): ThemeAlpha {
     cream: clampAlpha(stored?.cream, THEME_DEFAULT_ALPHA.cream),
     glass: clampAlpha(stored?.glass, THEME_DEFAULT_ALPHA.glass),
   };
+}
+
+/**
+ * Resolves effective theme: when `autoThemeByTime` is enabled, uses warm cotton paper ('cream')
+ * during daytime [08:00, 18:30) and night-reading navy ('deep') outside daytime hours.
+ */
+export function bankResolveEffectiveTheme(
+  settings?: Partial<BankSettings>,
+  nowMs?: number,
+): ThemeMode {
+  if (settings?.autoThemeByTime) {
+    const d = new Date(typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : Date.now());
+    const mins = d.getHours() * 60 + d.getMinutes();
+    return mins >= 8 * 60 && mins < 18 * 60 + 30 ? 'cream' : 'deep';
+  }
+  const t = settings?.theme;
+  return t === 'cream' || t === 'glass' ? t : 'deep';
 }
 
 export function bankMiniMode(settings?: Partial<BankSettings>): MiniMode {
@@ -1293,10 +1312,11 @@ export function bankPetAvatarUrl(
   if (skin === 'custom' && customImage) {
     return customImage;
   }
-  if (skin === 'warm-assistant' || skin === 'armored-whale') {
-    return `${PET_SKINS[skin].basePath}/character.png`;
+  const safe: PetSkinId = skin && skin in PET_SKINS ? skin : 'default';
+  if (safe === 'default') {
+    return '/assets/whale-character.png';
   }
-  return '/assets/whale-face.png';
+  return `${PET_SKINS[safe].basePath}/character.png`;
 }
 
 export function bankPetScale(settings?: Partial<BankSettings>): 0.8 | 1 | 1.25 {
@@ -1643,6 +1663,13 @@ export interface AiTokenSnapshot {
   topModels: AiBreakdownItem[];
 }
 
+export interface AiDailyBucket {
+  date: string;
+  requests: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
 export interface AiPeriodSummary {
   available: boolean;
   dbPath: string;
@@ -1651,6 +1678,7 @@ export interface AiPeriodSummary {
   endDate: string;
   activeDays: number;
   totals: AiWindowStats;
+  daily?: AiDailyBucket[];
   topApps: AiBreakdownItem[];
   topModels: AiBreakdownItem[];
 }

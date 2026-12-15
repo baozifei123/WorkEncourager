@@ -398,13 +398,19 @@ fn hide_main_window(app: AppHandle) {
 
 #[tauri::command]
 fn set_pet_visible(app: AppHandle, visible: bool) {
-    if let Some(win) = app.get_webview_window("pet") {
-        if visible {
-            let _ = win.show();
-        } else {
-            let _ = win.hide();
-        }
+    if visible {
+        restore_and_ensure_pet_onscreen(&app, false);
+        let _ = app.emit("workbank:pet-visible", true);
+    } else if let Some(win) = app.get_webview_window("pet") {
+        let _ = win.hide();
+        let _ = app.emit("workbank:pet-visible", false);
     }
+}
+
+#[tauri::command]
+fn reset_pet_position(app: AppHandle) {
+    restore_and_ensure_pet_onscreen(&app, true);
+    let _ = app.emit("workbank:pet-visible", true);
 }
 
 #[tauri::command]
@@ -421,10 +427,117 @@ fn set_main_always_on_top(app: AppHandle, on_top: bool) {
     }
 }
 
+fn is_sentinel_coord(x: i32, y: i32) -> bool {
+    x <= -16_000 || y <= -16_000
+}
+
+fn monitor_containing_rect(
+    win: &WebviewWindow,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+) -> Option<tauri::Monitor> {
+    if is_sentinel_coord(x, y) {
+        return None;
+    }
+    let monitors = win.available_monitors().ok()?;
+    let cx = x.saturating_add(w / 2);
+    let cy = y.saturating_add(h / 2);
+    // 1. Prefer monitor containing window center
+    for mon in &monitors {
+        let area = mon.work_area();
+        let left = area.position.x;
+        let top = area.position.y;
+        let right = left + area.size.width as i32;
+        let bottom = top + area.size.height as i32;
+        if cx >= left && cx < right && cy >= top && cy < bottom {
+            return Some(mon.clone());
+        }
+    }
+    // 2. Fallback: monitor with at least 48px overlap on both axes (e.g. edge-tucked pet)
+    for mon in &monitors {
+        let area = mon.work_area();
+        let left = area.position.x;
+        let top = area.position.y;
+        let right = left + area.size.width as i32;
+        let bottom = top + area.size.height as i32;
+        let ox = (x + w).min(right) - x.max(left);
+        let oy = (y + h).min(bottom) - y.max(top);
+        if ox >= 48 && oy >= 48 {
+            return Some(mon.clone());
+        }
+    }
+    None
+}
+
+fn default_pet_home_position(win: &WebviewWindow, pet_w: i32, pet_h: i32) -> Option<PhysicalPosition<i32>> {
+    let mon = win
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| monitor_for_window(win))?;
+    let area = mon.work_area();
+    let margin = (18.0 * mon.scale_factor()).round() as i32;
+    let x = (area.position.x + area.size.width as i32 - pet_w - margin)
+        .max(area.position.x + margin);
+    let y = (area.position.y + area.size.height as i32 - pet_h - margin)
+        .max(area.position.y + margin);
+    Some(PhysicalPosition::new(x, y))
+}
+
+fn restore_and_ensure_pet_onscreen(app: &AppHandle, force_home: bool) {
+    let Some(win) = app.get_webview_window("pet") else {
+        return;
+    };
+    let _ = win.unminimize();
+    let _ = win.show();
+
+    // Recover from Windows minimized bar size (e.g. 190x31) if corrupted
+    if let Ok(sz) = win.outer_size() {
+        if sz.width < 160 || sz.height < 180 {
+            let _ = win.set_size(LogicalSize::new(224.0, 265.0));
+        }
+    }
+
+    let size = win.outer_size().ok();
+    let scale = monitor_for_window(&win)
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let pet_w = size
+        .map(|s| s.width as i32)
+        .unwrap_or((224.0 * scale).round() as i32);
+    let pet_h = size
+        .map(|s| s.height as i32)
+        .unwrap_or((265.0 * scale).round() as i32);
+
+    let needs_reset = force_home
+        || match win.outer_position() {
+            Ok(pos) => monitor_containing_rect(&win, pos.x, pos.y, pet_w, pet_h).is_none(),
+            Err(_) => true,
+        };
+
+    if needs_reset {
+        if let Some(home) = default_pet_home_position(&win, pet_w, pet_h) {
+            let _ = win.set_position(home);
+            let _ = app.emit("workbank:pet-action", format!("pet-moved:{},{}", home.x, home.y));
+        }
+    }
+    let _ = win.emit("workbank:pet-restored", true);
+}
+
 #[tauri::command]
 fn get_pet_position(app: AppHandle) -> Option<WindowPos> {
     let win = app.get_webview_window("pet")?;
+    if win.is_minimized().unwrap_or(false) {
+        return None;
+    }
     let pos = win.outer_position().ok()?;
+    let size = win.outer_size().ok()?;
+    if is_sentinel_coord(pos.x, pos.y) || size.width < 120 || size.height < 120 {
+        return None;
+    }
+    monitor_containing_rect(&win, pos.x, pos.y, size.width as i32, size.height as i32)?;
     Some(WindowPos { x: pos.x, y: pos.y })
 }
 
@@ -437,27 +550,53 @@ fn monitor_for_window(win: &WebviewWindow) -> Option<tauri::Monitor> {
 
 #[tauri::command]
 fn position_pet_window(app: AppHandle, x: i32, y: i32) {
-    if let Some(win) = app.get_webview_window("pet") {
-        let (clamped_x, clamped_y) = if let Some(mon) = monitor_for_window(&win) {
-            let area = mon.work_area();
-            let pet_size = win.outer_size().ok();
-            let scale = mon.scale_factor();
-            let pet_w = pet_size
-                .map(|s| s.width as i32)
-                .unwrap_or((224.0 * scale).round() as i32);
-            let pet_h = pet_size
-                .map(|s| s.height as i32)
-                .unwrap_or((265.0 * scale).round() as i32);
-            let min_x = area.position.x;
-            let min_y = area.position.y;
-            let max_x = (area.position.x + area.size.width as i32 - pet_w).max(min_x);
-            let max_y = (area.position.y + area.size.height as i32 - pet_h).max(min_y);
-            (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
-        } else {
-            (x, y)
-        };
-        let _ = win.set_position(PhysicalPosition::new(clamped_x, clamped_y));
+    let Some(win) = app.get_webview_window("pet") else {
+        return;
+    };
+    if win.is_minimized().unwrap_or(false) {
+        let _ = win.unminimize();
     }
+    if let Ok(sz) = win.outer_size() {
+        if sz.width < 160 || sz.height < 180 {
+            let _ = win.set_size(LogicalSize::new(224.0, 265.0));
+        }
+    }
+    let pet_size = win.outer_size().ok();
+    let fallback_scale = monitor_for_window(&win)
+        .map(|m| m.scale_factor())
+        .unwrap_or(1.0);
+    let pet_w = pet_size
+        .map(|s| s.width as i32)
+        .unwrap_or((224.0 * fallback_scale).round() as i32);
+    let pet_h = pet_size
+        .map(|s| s.height as i32)
+        .unwrap_or((265.0 * fallback_scale).round() as i32);
+
+    // Self-heal corrupted sentinel coordinates (e.g. -32000 from Win+D) back to primary monitor home
+    if is_sentinel_coord(x, y) {
+        if let Some(home) = default_pet_home_position(&win, pet_w, pet_h) {
+            let _ = win.set_position(home);
+            let _ = app.emit("workbank:pet-action", format!("pet-moved:{},{}", home.x, home.y));
+        }
+        return;
+    }
+
+    // Match the monitor containing (x, y) across all monitors (full multi-monitor support)
+    let target_mon = monitor_containing_rect(&win, x, y, pet_w, pet_h)
+        .or_else(|| win.primary_monitor().ok().flatten())
+        .or_else(|| monitor_for_window(&win));
+
+    let (clamped_x, clamped_y) = if let Some(mon) = target_mon {
+        let area = mon.work_area();
+        let min_x = area.position.x;
+        let min_y = area.position.y;
+        let max_x = (area.position.x + area.size.width as i32 - pet_w).max(min_x);
+        let max_y = (area.position.y + area.size.height as i32 - pet_h).max(min_y);
+        (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
+    } else {
+        (x, y)
+    };
+    let _ = win.set_position(PhysicalPosition::new(clamped_x, clamped_y));
 }
 
 #[tauri::command]
@@ -910,7 +1049,7 @@ fn show_pet_context_menu(
     let sep2 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
     let open_dir_item = MenuItem::with_id(&app, "pet_open_dir", "打开账本目录", true, None::<&str>)
         .map_err(|e| e.to_string())?;
-    let quit_item = MenuItem::with_id(&app, "pet_quit", "彻底退出上班鼓励器", true, None::<&str>)
+    let quit_item = MenuItem::with_id(&app, "pet_quit", "彻底退出鲸脉", true, None::<&str>)
         .map_err(|e| e.to_string())?;
 
     let menu = Menu::with_items(
@@ -1052,28 +1191,34 @@ pub fn run() {
             }
 
             // Tray menu
-            let open_item = MenuItem::with_id(app, "open", "打开工时银行面板", true, None::<&str>)?;
+            let open_item = MenuItem::with_id(app, "open", "打开鲸脉主面板", true, None::<&str>)?;
             let pet_item = MenuItem::with_id(app, "toggle_pet", "显示 / 隐藏桌面宠物", true, None::<&str>)?;
+            let reset_pet_item = MenuItem::with_id(app, "reset_pet_pos", "召回桌宠到主屏（重置位置）", true, None::<&str>)?;
             let mask_item = MenuItem::with_id(app, "cycle_mask", "切换隐私遮罩", true, None::<&str>)?;
             let dir_item = MenuItem::with_id(app, "open_dir", "打开账本目录", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "彻底退出上班鼓励器", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &pet_item, &mask_item, &dir_item, &quit_item])?;
+            let quit_item = MenuItem::with_id(app, "quit", "彻底退出鲸脉", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_item, &pet_item, &reset_pet_item, &mask_item, &dir_item, &quit_item])?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 let _ = TrayIconBuilder::new()
                     .icon(icon)
-                    .tooltip("上班鼓励器 · 工时银行")
+                    .tooltip("鲸脉 · 工时与算力伴侣")
                     .menu(&menu)
                     .on_menu_event(|handle, event| match event.id.as_ref() {
                         "open" => show_main_window(handle.clone()),
                         "toggle_pet" => {
                             if let Some(pet) = handle.get_webview_window("pet") {
-                                if pet.is_visible().unwrap_or(false) {
-                                    let _ = pet.hide();
+                                let showing = pet.is_visible().unwrap_or(false)
+                                    && !pet.is_minimized().unwrap_or(false);
+                                if showing {
+                                    set_pet_visible(handle.clone(), false);
                                 } else {
-                                    let _ = pet.show();
+                                    set_pet_visible(handle.clone(), true);
                                 }
                             }
+                        }
+                        "reset_pet_pos" => {
+                            reset_pet_position(handle.clone());
                         }
                         "cycle_mask" => {
                             let _ = handle.emit("workbank:pet-action", "cycle-mask");
@@ -1176,6 +1321,7 @@ pub fn run() {
             show_main_window,
             hide_main_window,
             set_pet_visible,
+            reset_pet_position,
             set_pet_always_on_top,
             set_main_always_on_top,
             get_pet_position,
