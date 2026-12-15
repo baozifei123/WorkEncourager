@@ -84,6 +84,7 @@ export interface BankSettings {
   signOffCount?: number;
   petScale?: 0.8 | 1 | 1.25;
   petEdgeHide?: boolean;
+  petPoseMode?: string;
   paydayDay?: number;
   aiTokenEnabled?: boolean;
   ccSwitchDbPath?: string;

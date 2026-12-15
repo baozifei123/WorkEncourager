@@ -241,6 +241,8 @@ pub struct BankSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pet_edge_hide: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub pet_pose_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub payday_day: Option<u32>,
     #[serde(default = "default_true")]
     pub ai_token_enabled: bool,
@@ -344,6 +346,7 @@ impl Default for BankSettings {
             sign_off_count: None,
             pet_scale: None,
             pet_edge_hide: None,
+            pet_pose_mode: None,
             payday_day: None,
             ai_token_enabled: true,
             cc_switch_db_path: String::new(),
@@ -441,6 +444,7 @@ pub struct PetRenderState {
     pub mini_mode: String,
     pub pet_scale: f64,
     pub pet_edge_hide: bool,
+    pub pet_pose_mode: String,
     pub bubble: String,
     pub theme: String,
     pub countdown_text: String,
@@ -1329,6 +1333,8 @@ pub struct WorkBankEngine {
     lunch_greet_day: String,
     late_night_greet_day: String,
     was_long_idle: bool,
+    last_idle_ms: u64,
+    welcome_back_until_ms: u64,
 
     pub sprint_ends_at_ms: Option<u64>,
     pub sprints_today: u32,
@@ -1455,6 +1461,8 @@ impl WorkBankEngine {
             lunch_greet_day: String::new(),
             late_night_greet_day: String::new(),
             was_long_idle: false,
+            last_idle_ms: 0,
+            welcome_back_until_ms: 0,
             sprint_ends_at_ms: None,
             sprints_today: 0,
             ai_engine: AiTokenEngine::new(),
@@ -1661,6 +1669,10 @@ impl WorkBankEngine {
             self.lock_paused_tracking = false;
         }
 
+        let prev_active = self.is_active;
+        let prev_idle_ms = self.last_idle_ms;
+        self.last_idle_ms = idle_ms;
+
         let active_now = if self.tracking && !(lock_mode != "off" && self.is_locked) {
             if idle_ms >= 15 * 60 * 1000 {
                 self.was_long_idle = true;
@@ -1669,6 +1681,9 @@ impl WorkBankEngine {
         } else {
             false
         };
+        if active_now && !prev_active && prev_idle_ms >= IDLE_LIMIT_MS {
+            self.welcome_back_until_ms = now_ms + 2200;
+        }
         self.is_active = active_now;
 
         let (today_key, _, now_hour, now_min) = local_date_and_midnight();
@@ -2223,6 +2238,29 @@ impl WorkBankEngine {
                             }
                         }
                     }
+                } else if let Some(pose_mode) = other.strip_prefix("set-pose-mode:") {
+                    if matches!(
+                        pose_mode,
+                        "auto"
+                            | "working"
+                            | "chill"
+                            | "coffee"
+                            | "night"
+                            | "nap"
+                            | "snack"
+                            | "character"
+                            | "celebrate"
+                            | "fight"
+                    ) {
+                        self.bank.settings.pet_pose_mode = if pose_mode == "auto" {
+                            None
+                        } else {
+                            Some(pose_mode.to_string())
+                        };
+                        self.dirty = true;
+                        let _ = self.flush_now();
+                        self.push_notice(format!("桌宠姿态模式：{}", pose_mode_label(pose_mode)));
+                    }
                 } else if let Some(mask) = other.strip_prefix("set-mask:") {
                     if matches!(mask, "full" | "partial" | "none") {
                         self.mask_mode = mask.to_string();
@@ -2340,42 +2378,92 @@ impl WorkBankEngine {
         };
 
         let base_skin = self.bank.settings.pet_skin.as_str();
+        let pose_mode = self
+            .bank
+            .settings
+            .pet_pose_mode
+            .as_deref()
+            .filter(|m| {
+                matches!(
+                    *m,
+                    "working"
+                        | "chill"
+                        | "coffee"
+                        | "night"
+                        | "nap"
+                        | "snack"
+                        | "character"
+                        | "celebrate"
+                        | "fight"
+                )
+            })
+            .unwrap_or("auto");
+
         let ambient_slot = (now_ms / (5 * 60 * 1000)) % 6;
+        let now_mins = now_hour * 60 + now_min;
+        let is_morning_start = (8 * 60..10 * 60 + 30).contains(&now_mins);
+        let is_lunch_meal = (12 * 60..12 * 60 + 30).contains(&now_mins);
+        let is_midday_siesta = (12 * 60 + 30..13 * 60 + 30).contains(&now_mins);
+        let is_afternoon_tea = (14 * 60 + 30..16 * 60 + 30).contains(&now_mins);
+        let is_evening_calm = (18 * 60..21 * 60).contains(&now_mins);
         let is_late_night = now_hour >= 21 || now_hour < 5;
-        let is_afternoon_tea = (14..17).contains(&now_hour);
         let is_rest_reminder = self
             .pet_reminder
             .as_ref()
             .map(|r| r.kind == "rest")
             .unwrap_or(false);
 
-        let base_pose = if self.is_locked && lock_mode != "off" {
-            "tired"
+        let base_pose = if pose_mode != "auto" {
+            pose_mode
+        } else if self.is_locked && lock_mode != "off" {
+            "nap"
         } else if !self.tracking {
             if self.signed_off {
                 "celebrate"
             } else {
-                "tired"
+                "nap"
             }
         } else if sprint_active {
             "fight"
         } else if is_rest_reminder {
             "coffee"
+        } else if self.welcome_back_until_ms > now_ms {
+            "wave"
         } else if !self.is_active {
-            if is_late_night {
+            if self.last_idle_ms >= 180_000 || is_midday_siesta {
+                "nap"
+            } else if is_lunch_meal {
+                "snack"
+            } else if is_late_night {
                 "night"
             } else {
                 "wave"
             }
         } else if is_late_night {
-            // Cozy late-night companion routine (replaces frantic overtime running)
             match ambient_slot {
                 0 | 2 | 4 => "night",
                 1 | 3 => "chill",
                 _ => "working",
             }
+        } else if is_lunch_meal {
+            match ambient_slot {
+                0 | 2 | 4 => "snack",
+                1 | 3 => "chill",
+                _ => "coffee",
+            }
+        } else if is_midday_siesta {
+            match ambient_slot {
+                0 | 2 | 4 => "nap",
+                1 | 3 => "chill",
+                _ => "coffee",
+            }
+        } else if is_morning_start {
+            match ambient_slot {
+                0 | 2 | 4 => "working",
+                1 | 3 => "chill",
+                _ => "coffee",
+            }
         } else if is_afternoon_tea {
-            // Afternoon gentle companion routine with coffee break
             match ambient_slot {
                 0 | 3 => "working",
                 1 | 4 => "chill",
@@ -2388,8 +2476,12 @@ impl WorkBankEngine {
                     }
                 }
             }
+        } else if is_evening_calm {
+            match ambient_slot {
+                0 | 2 | 4 => "working",
+                _ => "chill",
+            }
         } else {
-            // Calm daytime working & overtime routine (smooth 5-min ambient rotation)
             match ambient_slot {
                 0 | 2 | 4 => "working",
                 1 | 3 => "chill",
@@ -2404,7 +2496,8 @@ impl WorkBankEngine {
         };
 
         let allow_ai_pose = preview_active
-            || (self.is_active
+            || (pose_mode == "auto"
+                && self.is_active
                 && self.tracking
                 && !(self.is_locked && lock_mode != "off")
                 && !sprint_active
@@ -2464,6 +2557,7 @@ impl WorkBankEngine {
             mini_mode,
             pet_scale: bank_pet_scale(&self.bank.settings),
             pet_edge_hide: self.bank.settings.pet_edge_hide.unwrap_or(false),
+            pet_pose_mode: pose_mode.to_string(),
             bubble,
             theme: bank_resolve_effective_theme(&self.bank.settings, now_hour, now_min),
             countdown_text: format_end_countdown(&self.bank.settings.end_time, self.tracking),
@@ -2520,6 +2614,21 @@ fn theme_label(id: &str) -> &'static str {
         "cream" => "围裙纸",
         "glass" => "海雾玻璃",
         _ => "深海存折",
+    }
+}
+
+fn pose_mode_label(id: &str) -> &'static str {
+    match id {
+        "working" => "锁定 · 专注工作",
+        "chill" => "锁定 · 听歌心流",
+        "coffee" => "锁定 · 咖啡小憩",
+        "night" => "锁定 · 深夜提灯",
+        "nap" => "锁定 · 午休打盹",
+        "snack" => "锁定 · 吃小鱼干",
+        "character" => "锁定 · 日常待机",
+        "celebrate" => "锁定 · 开心庆祝",
+        "fight" => "锁定 · 元气冲刺",
+        _ => "自动编排",
     }
 }
 

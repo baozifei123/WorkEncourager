@@ -98,6 +98,16 @@ const CMD_SCALE_125: u32 = 1052;
 const CMD_MINI_ALWAYS: u32 = 1060;
 const CMD_MINI_HOVER: u32 = 1061;
 const CMD_MINI_HIDDEN: u32 = 1062;
+const CMD_POSE_AUTO: u32 = 1100;
+const CMD_POSE_WORKING: u32 = 1101;
+const CMD_POSE_CHILL: u32 = 1102;
+const CMD_POSE_COFFEE: u32 = 1103;
+const CMD_POSE_NIGHT: u32 = 1104;
+const CMD_POSE_NAP: u32 = 1105;
+const CMD_POSE_SNACK: u32 = 1106;
+const CMD_POSE_CHARACTER: u32 = 1107;
+const CMD_POSE_CELEBRATE: u32 = 1108;
+const CMD_POSE_FIGHT: u32 = 1109;
 const CMD_TOGGLE_EDGE_HIDE: u32 = 1070;
 const CMD_RESET_POS: u32 = 1071;
 const CMD_OPEN_DIR: u32 = 1080;
@@ -2473,8 +2483,8 @@ impl PetWindowCtx {
                     now + std::time::Duration::from_secs(4),
                 ));
                 self.local_pose_override = Some((
-                    "celebrate".into(),
-                    now + std::time::Duration::from_millis(2000),
+                    "snack".into(),
+                    now + std::time::Duration::from_millis(4500),
                 ));
                 self.squash_vel += 6.0;
                 self.spawn_particles(&["🐟", "💕", "✨"]);
@@ -2684,6 +2694,28 @@ impl PetWindowCtx {
                 append_str(menu, MF_POPUP, sub.0 as usize, "切换皮肤");
             }
 
+            // Pose mode submenu (auto 3D state machine or manual pose lock)
+            if let Ok(sub) = CreatePopupMenu() {
+                let pm = self.state.pet_pose_mode.as_str();
+                append_str(
+                    sub,
+                    check_flag(pm == "auto"),
+                    CMD_POSE_AUTO as usize,
+                    "自动编排（推荐）",
+                );
+                let _ = AppendMenuW(sub, MF_SEPARATOR, 0, PCWSTR::null());
+                append_str(sub, check_flag(pm == "working"), CMD_POSE_WORKING as usize, "锁定：专注工作");
+                append_str(sub, check_flag(pm == "chill"), CMD_POSE_CHILL as usize, "锁定：听歌心流");
+                append_str(sub, check_flag(pm == "coffee"), CMD_POSE_COFFEE as usize, "锁定：咖啡小憩");
+                append_str(sub, check_flag(pm == "night"), CMD_POSE_NIGHT as usize, "锁定：深夜提灯");
+                append_str(sub, check_flag(pm == "nap"), CMD_POSE_NAP as usize, "锁定：午休打盹");
+                append_str(sub, check_flag(pm == "snack"), CMD_POSE_SNACK as usize, "锁定：吃小鱼干");
+                append_str(sub, check_flag(pm == "character"), CMD_POSE_CHARACTER as usize, "锁定：日常待机");
+                append_str(sub, check_flag(pm == "celebrate"), CMD_POSE_CELEBRATE as usize, "锁定：开心庆祝");
+                append_str(sub, check_flag(pm == "fight"), CMD_POSE_FIGHT as usize, "锁定：元气冲刺");
+                append_str(menu, MF_POPUP, sub.0 as usize, "姿态模式");
+            }
+
             // Theme submenu
             if let Ok(sub) = CreatePopupMenu() {
                 let cur = self.state.theme.as_str();
@@ -2779,6 +2811,34 @@ impl PetWindowCtx {
                 CMD_MINI_ALWAYS => (self.callback)(PetEvent::EngineAction("set-mini:always".into())),
                 CMD_MINI_HOVER => (self.callback)(PetEvent::EngineAction("set-mini:hover".into())),
                 CMD_MINI_HIDDEN => (self.callback)(PetEvent::EngineAction("set-mini:hidden".into())),
+                CMD_POSE_AUTO => {
+                    (self.callback)(PetEvent::EngineAction("set-pose-mode:auto".into()))
+                }
+                CMD_POSE_WORKING => {
+                    (self.callback)(PetEvent::EngineAction("set-pose-mode:working".into()))
+                }
+                CMD_POSE_CHILL => {
+                    (self.callback)(PetEvent::EngineAction("set-pose-mode:chill".into()))
+                }
+                CMD_POSE_COFFEE => {
+                    (self.callback)(PetEvent::EngineAction("set-pose-mode:coffee".into()))
+                }
+                CMD_POSE_NIGHT => {
+                    (self.callback)(PetEvent::EngineAction("set-pose-mode:night".into()))
+                }
+                CMD_POSE_NAP => (self.callback)(PetEvent::EngineAction("set-pose-mode:nap".into())),
+                CMD_POSE_SNACK => {
+                    (self.callback)(PetEvent::EngineAction("set-pose-mode:snack".into()))
+                }
+                CMD_POSE_CHARACTER => {
+                    (self.callback)(PetEvent::EngineAction("set-pose-mode:character".into()))
+                }
+                CMD_POSE_CELEBRATE => {
+                    (self.callback)(PetEvent::EngineAction("set-pose-mode:celebrate".into()))
+                }
+                CMD_POSE_FIGHT => {
+                    (self.callback)(PetEvent::EngineAction("set-pose-mode:fight".into()))
+                }
                 CMD_TOGGLE_EDGE_HIDE => {
                     (self.callback)(PetEvent::EngineAction("toggle-edge-hide".into()))
                 }
