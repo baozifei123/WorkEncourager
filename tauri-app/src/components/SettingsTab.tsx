@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Cpu, FolderOpen, ImagePlus, Lock, Plus, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react';
 import {
+  AI_HEAT_THRESHOLDS,
+  AiHeatSensitivity,
   AiTokenSnapshot,
   BankSettings,
   CalculationMode,
@@ -13,6 +15,8 @@ import {
   ProgressGlowId,
   ThemeMode,
   TitleStyle,
+  bankAiHeatSensitivity,
+  bankAiPetReaction,
   bankAiTokenEnabled,
   bankFormatTokens,
   bankMiniMode,
@@ -114,6 +118,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const titleStyle = bankTitleStyle(settings);
   const progressGlow = bankProgressGlow(settings);
   const aiEnabled = bankAiTokenEnabled(settings);
+  const aiPetReaction = bankAiPetReaction(settings);
+  const aiHeatSensitivity = bankAiHeatSensitivity(settings);
   const usdRate = bankUsdToCnyRate(settings);
   const effectiveDbPath = (settings.ccSwitchDbPath || '').trim() || defaultCcSwitchDbPath;
 
@@ -785,6 +791,40 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
         {aiEnabled && (
           <div className="space-y-2.5 pt-0.5">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={aiPetReaction}
+                onChange={e => onUpdateSettings({ aiPetReaction: e.target.checked })}
+              />
+              <span>桌宠 AI 燃速反应（高消耗时跑动、速度线、冒汗与里程碑彩蛋）</span>
+            </label>
+
+            {aiPetReaction && (
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className={themeClasses.sub}>燃速反应灵敏度（近 5 分钟阈值）</div>
+                  <div className={`text-[10px] font-ledger-mono ${themeClasses.muted}`}>
+                    运转 / 冲刺 / 过载：{AI_HEAT_THRESHOLDS[aiHeatSensitivity].hint}
+                  </div>
+                </div>
+                <div className={`inline-flex rounded-lg p-0.5 shrink-0 ${themeClasses.subtleBg}`}>
+                  {(['gentle', 'standard', 'intense'] as AiHeatSensitivity[]).map(s => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => onUpdateSettings({ aiHeatSensitivity: s })}
+                      className={`px-2 py-1 rounded-md text-[11px] cursor-pointer transition ${
+                        aiHeatSensitivity === s ? themeClasses.btnActive : themeClasses.sub
+                      }`}
+                    >
+                      {AI_HEAT_THRESHOLDS[s].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[11px]">
                 <span className={themeClasses.sub}>CC-Switch 数据库路径（cc-switch.db）</span>

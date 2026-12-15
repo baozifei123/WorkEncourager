@@ -6,7 +6,11 @@ import {
   bankAchievements,
   bankAiBurnRatePerHour,
   bankAiCacheHitRate,
+  bankAiHeatLevel,
+  bankAiHeatSensitivity,
   bankAiLeverageRatio,
+  bankAiPetReaction,
+  bankAiTodayMilestoneIndex,
   bankAiTokenEnabled,
   bankAllSeasons,
   bankAutoMaskTarget,
@@ -455,6 +459,36 @@ describe('bankCore', () => {
       expect(bankFormatAiAppLabel('claude')).toBe('Claude Code');
       expect(bankFormatAiAppLabel('codex')).toBe('Codex');
       expect(bankFormatAiAppLabel('custom-agent')).toBe('custom-agent');
+    });
+
+    it('classifies 5-minute AI heat levels across sensitivity presets and tracks today milestones', () => {
+      expect(bankAiPetReaction(undefined)).toBe(true);
+      expect(bankAiPetReaction({ aiPetReaction: false })).toBe(false);
+      expect(bankAiHeatSensitivity(undefined)).toBe('standard');
+      expect(bankAiHeatSensitivity({ aiHeatSensitivity: 'gentle' })).toBe('gentle');
+
+      // Standard preset: 2M / 8M / 15M
+      expect(bankAiHeatLevel(0, 'standard')).toBe('calm');
+      expect(bankAiHeatLevel(1_999_999, 'standard')).toBe('calm');
+      expect(bankAiHeatLevel(2_000_000, 'standard')).toBe('warm');
+      expect(bankAiHeatLevel(8_500_000, 'standard')).toBe('sprint');
+      expect(bankAiHeatLevel(15_000_000, 'standard')).toBe('overheat');
+
+      // Gentle preset: 500K / 2M / 5M
+      expect(bankAiHeatLevel(600_000, 'gentle')).toBe('warm');
+      expect(bankAiHeatLevel(2_500_000, 'gentle')).toBe('sprint');
+      expect(bankAiHeatLevel(5_500_000, 'gentle')).toBe('overheat');
+
+      // Intense preset: 5M / 15M / 30M
+      expect(bankAiHeatLevel(4_000_000, 'intense')).toBe('calm');
+      expect(bankAiHeatLevel(20_000_000, 'intense')).toBe('sprint');
+      expect(bankAiHeatLevel(35_000_000, 'intense')).toBe('overheat');
+
+      // Today milestones: 100M / 500M / 1B
+      expect(bankAiTodayMilestoneIndex(50_000_000)).toBe(0);
+      expect(bankAiTodayMilestoneIndex(100_000_000)).toBe(1);
+      expect(bankAiTodayMilestoneIndex(579_000_000)).toBe(2);
+      expect(bankAiTodayMilestoneIndex(1_200_000_000)).toBe(3);
     });
   });
 });

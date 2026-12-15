@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Award,
   BookOpen,
@@ -27,6 +26,9 @@ import {
   Trophy,
 } from 'lucide-react';
 import {
+  AI_OVERHEAT_QUOTES,
+  AI_TODAY_MILESTONES,
+  AiHeatLevel,
   AiTokenSnapshot,
   BankSettings,
   CompLeaveEntry,
@@ -37,6 +39,10 @@ import {
   ThemeMode,
   WorkBank,
   bankAchievements,
+  bankAiHeatLevel,
+  bankAiHeatSensitivity,
+  bankAiPetReaction,
+  bankAiTodayMilestoneIndex,
   bankAiTokenEnabled,
   bankAllSeasons,
   bankAutoMaskTarget,
@@ -162,6 +168,12 @@ export const MainPanel: React.FC = () => {
   const aiSnapshotRef = useRef<AiTokenSnapshot | null>(aiSnapshot);
   aiSnapshotRef.current = aiSnapshot;
   const lastAiFetchMsRef = useRef<number>(0);
+  const seenAiMilestoneRef = useRef<{ day: string; count: number } | null>(null);
+  const aiMilestoneEventRef = useRef<{ label: string; seq: number } | null>(null);
+  const prevAiHeatRef = useRef<AiHeatLevel>('calm');
+  const lastOverheatBubbleMsRef = useRef<number>(0);
+  const overheatQuoteIdxRef = useRef<number>(0);
+  const aiOverheatBubbleEventRef = useRef<{ text: string; seq: number } | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
 
   // Manual note input
@@ -275,6 +287,18 @@ export const MainPanel: React.FC = () => {
         : '';
       const paydayInfo = bankPaydayCountdown(todayKeyNow, currentBank.settings.paydayDay);
 
+      const miniMode = bankMiniMode(currentBank.settings);
+      const aiOn = bankAiTokenEnabled(currentBank.settings);
+      const aiReactionOn = bankAiPetReaction(currentBank.settings);
+      const aiSens = bankAiHeatSensitivity(currentBank.settings);
+      const aiSnap = aiSnapshotRef.current;
+      const aiAvailable = aiOn && Boolean(aiSnap?.available);
+      const aiTodayText = aiAvailable && aiSnap ? bankFormatTokens(aiSnap.today.totalTokens) : '';
+      const aiLast1hText = aiAvailable && aiSnap ? bankFormatTokens(aiSnap.last1h.totalTokens) : '';
+      const aiLast5mText = aiAvailable && aiSnap ? bankFormatTokens(aiSnap.last5m?.totalTokens ?? 0) : '';
+      const aiHeatLevel: AiHeatLevel =
+        aiAvailable && aiSnap ? bankAiHeatLevel(aiSnap.last5m?.totalTokens ?? 0, aiSens) : 'calm';
+
       let pose = 'character';
       if (lockedRef.current && lockMode !== 'off') pose = 'tired';
       else if (!trackingRef.current) pose = signedOffRef.current ? 'celebrate' : 'tired';
@@ -282,7 +306,9 @@ export const MainPanel: React.FC = () => {
       else if (paydayInfo.isPayday && pct < 100) pose = 'celebrate';
       else if (overtimeMode) pose = 'sprint';
       else if (pct >= 100) pose = 'celebrate';
-      else if (activeNow) pose = 'working';
+      else if (activeNow && aiReactionOn && (aiHeatLevel === 'sprint' || aiHeatLevel === 'overheat')) {
+        pose = 'sprint';
+      } else if (activeNow) pose = 'working';
       else pose = 'wave';
 
       let bubble = '';
@@ -303,12 +329,6 @@ export const MainPanel: React.FC = () => {
       const nextGoalText = goalNow.nextGoal
         ? `下个目标：${goalNow.nextGoal.name}（差 ${bankFormatMoney(goalNow.remainingToNext, 2, maskModeRef.current)}）`
         : '今日所有里程碑均已达成！';
-
-      const miniMode = bankMiniMode(currentBank.settings);
-      const aiOn = bankAiTokenEnabled(currentBank.settings);
-      const aiSnap = aiSnapshotRef.current;
-      const aiTodayText = aiOn && aiSnap?.available ? bankFormatTokens(aiSnap.today.totalTokens) : '';
-      const aiLast1hText = aiOn && aiSnap?.available ? bankFormatTokens(aiSnap.last1h.totalTokens) : '';
 
       void invoke('broadcast_pet_snapshot', {
         payload: {
@@ -350,6 +370,11 @@ export const MainPanel: React.FC = () => {
           sprintRemainingText,
           aiTodayText,
           aiLast1hText,
+          aiLast5mText,
+          aiHeatLevel,
+          aiPetReaction: aiReactionOn,
+          aiMilestoneEvent: aiMilestoneEventRef.current,
+          aiOverheatBubbleEvent: aiOverheatBubbleEventRef.current,
           petReminder: petReminderRef.current,
           milestoneSeq: milestoneSeqRef.current,
           levelUpEvent: levelUpEventRef.current,
@@ -875,10 +900,13 @@ export const MainPanel: React.FC = () => {
     customPetImage,
     aiSnapshot,
     bank.settings.aiTokenEnabled,
+    bank.settings.aiPetReaction,
+    bank.settings.aiHeatSensitivity,
     pushPetSnapshot,
   ]);
 
   const aiTokenEnabled = bankAiTokenEnabled(bank.settings);
+  const aiHeatSensitivity = bankAiHeatSensitivity(bank.settings);
   const ccSwitchDbPath = (bank.settings.ccSwitchDbPath || '').trim();
   const usdToCnyRate = bankUsdToCnyRate(bank.settings);
 
@@ -889,12 +917,14 @@ export const MainPanel: React.FC = () => {
         return;
       }
       const now = new Date();
+      const nowMsNow = now.getTime();
+      const todayKeyNow = bankDate(nowMsNow);
       const todayStartSec = Math.floor(
         new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000,
       );
-      const nowSec = Math.floor(now.getTime() / 1000);
+      const nowSec = Math.floor(nowMsNow / 1000);
       const pathArg = (explicitDbPath ?? bankRef.current.settings.ccSwitchDbPath ?? '').trim();
-      lastAiFetchMsRef.current = Date.now();
+      lastAiFetchMsRef.current = nowMsNow;
       setAiLoading(true);
       try {
         const snap = await invoke<AiTokenSnapshot>('get_ai_token_snapshot', {
@@ -902,6 +932,48 @@ export const MainPanel: React.FC = () => {
           todayStartSec,
           nowSec,
         });
+
+        if (snap.available) {
+          const sens = bankAiHeatSensitivity(bankRef.current.settings);
+          const reactionOn = bankAiPetReaction(bankRef.current.settings);
+          const nextHeat = bankAiHeatLevel(snap.last5m?.totalTokens ?? 0, sens);
+          const milestoneCount = bankAiTodayMilestoneIndex(snap.today.totalTokens);
+          const prevMilestone = seenAiMilestoneRef.current;
+
+          if (!prevMilestone || prevMilestone.day !== todayKeyNow) {
+            // Establish startup/new-day baseline without firing a false celebration
+            seenAiMilestoneRef.current = { day: todayKeyNow, count: milestoneCount };
+          } else if (milestoneCount > prevMilestone.count) {
+            seenAiMilestoneRef.current = { day: todayKeyNow, count: milestoneCount };
+            if (reactionOn && trackingRef.current) {
+              const milestone = AI_TODAY_MILESTONES[milestoneCount - 1];
+              if (milestone) {
+                aiMilestoneEventRef.current = {
+                  label: milestone.label,
+                  seq: (aiMilestoneEventRef.current?.seq ?? 0) + 1,
+                };
+              }
+            }
+          }
+
+          if (
+            reactionOn &&
+            trackingRef.current &&
+            nextHeat === 'overheat' &&
+            prevAiHeatRef.current !== 'overheat' &&
+            nowMsNow - lastOverheatBubbleMsRef.current >= 15 * 60 * 1000
+          ) {
+            lastOverheatBubbleMsRef.current = nowMsNow;
+            const quote = AI_OVERHEAT_QUOTES[overheatQuoteIdxRef.current % AI_OVERHEAT_QUOTES.length];
+            overheatQuoteIdxRef.current += 1;
+            aiOverheatBubbleEventRef.current = {
+              text: quote,
+              seq: (aiOverheatBubbleEventRef.current?.seq ?? 0) + 1,
+            };
+          }
+          prevAiHeatRef.current = nextHeat;
+        }
+
         setAiSnapshot(snap);
       } catch {
         setAiSnapshot(null);
@@ -912,44 +984,27 @@ export const MainPanel: React.FC = () => {
     [],
   );
 
-  // Adaptive CC-Switch SQLite polling: 15s when main panel is visible, 60s when hidden
+  // Unified 10-second lightweight SQLite polling (~2ms indexed query) for responsive pet reactions
   useEffect(() => {
     if (!aiTokenEnabled) {
       setAiSnapshot(null);
       return;
     }
-    let cancelled = false;
-    let timerId: number | null = null;
+    void refreshAiSnapshot(ccSwitchDbPath);
 
-    const scheduleNext = async () => {
-      if (cancelled) return;
-      let visible = !document.hidden;
-      try {
-        visible = await getCurrentWindow().isVisible();
-      } catch {
-        // fallback to document.hidden outside Tauri
-      }
-      if (cancelled) return;
-      const delayMs = visible ? 15_000 : 60_000;
-      timerId = window.setTimeout(async () => {
-        if (cancelled) return;
-        await refreshAiSnapshot(ccSwitchDbPath);
-        void scheduleNext();
-      }, delayMs);
-    };
-
-    void refreshAiSnapshot(ccSwitchDbPath).then(() => scheduleNext());
+    const timerId = window.setInterval(() => {
+      void refreshAiSnapshot(ccSwitchDbPath);
+    }, 10_000);
 
     const onFocus = () => {
-      if (Date.now() - lastAiFetchMsRef.current >= 4000) {
+      if (Date.now() - lastAiFetchMsRef.current >= 3000) {
         void refreshAiSnapshot(ccSwitchDbPath);
       }
     };
     window.addEventListener('focus', onFocus);
 
     return () => {
-      cancelled = true;
-      if (timerId !== null) window.clearTimeout(timerId);
+      window.clearInterval(timerId);
       window.removeEventListener('focus', onFocus);
     };
   }, [aiTokenEnabled, ccSwitchDbPath, refreshAiSnapshot]);
@@ -1897,6 +1952,7 @@ export const MainPanel: React.FC = () => {
               {aiTokenEnabled && aiSnapshot?.available && (
                 <AiFuelCard
                   snapshot={aiSnapshot}
+                  sensitivity={aiHeatSensitivity}
                   expanded={aiFuelExpanded}
                   loading={aiLoading}
                   maskMode={maskMode}

@@ -42,6 +42,7 @@ pub struct AiTokenSnapshot {
     pub error: Option<String>,
     pub updated_at_ms: u64,
     pub today: AiWindowStats,
+    pub last_5m: AiWindowStats,
     pub last_1h: AiWindowStats,
     pub last_5h: AiWindowStats,
     pub hourly: Vec<AiHourlyBucket>,
@@ -323,6 +324,8 @@ pub fn load_ai_token_snapshot(
             };
         }
     };
+    let last_5m =
+        query_logs_window(&conn, now_s - 300, now_s + 60, has_semantics).unwrap_or_default();
     let last_1h =
         query_logs_window(&conn, now_s - 3600, now_s + 60, has_semantics).unwrap_or_default();
     let last_5h =
@@ -378,6 +381,7 @@ pub fn load_ai_token_snapshot(
         error: None,
         updated_at_ms: now_ms,
         today,
+        last_5m,
         last_1h,
         last_5h,
         hourly,
@@ -677,9 +681,10 @@ mod tests {
         let now_s: i64 = day_start + 3 * 3600 + 1200; // hour 3, +20m
 
         // Row 1: Codex semantics=1 (input_tokens=2000 includes cache_read=1500 => uncached=500, total=2000+100=2100)
+        // Placed 120s before now_s so it falls inside last_5m, last_1h, last_5h, and today
         conn.execute(
             "INSERT INTO proxy_request_logs VALUES ('r1','codex','gpt-6','gpt-6',2000,100,1500,0,'1.50',?1,1)",
-            params![now_s - 600],
+            params![now_s - 120],
         )
         .unwrap();
         // Row 2: Claude semantics=0 (input_tokens=400 exclusive of cache_read=1000 => uncached=400, total=400+200+1000+50=1650)
@@ -710,7 +715,9 @@ mod tests {
         assert_eq!(snap.today.cache_read_tokens, 2500);
         assert!((snap.today.cost_usd - 3.75).abs() < 1e-6);
 
-        // Only r1 is within last 1h
+        // Only r1 is within last 5m and last 1h
+        assert_eq!(snap.last_5m.requests, 1);
+        assert_eq!(snap.last_5m.total_tokens, 2100);
         assert_eq!(snap.last_1h.requests, 1);
         assert_eq!(snap.last_1h.total_tokens, 2100);
         // Both r1 and r2 are within last 5h

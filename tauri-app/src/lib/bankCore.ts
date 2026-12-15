@@ -81,6 +81,8 @@ export interface BankSettings {
   aiTokenEnabled?: boolean;
   ccSwitchDbPath?: string;
   usdToCnyRate?: number;
+  aiPetReaction?: boolean;
+  aiHeatSensitivity?: AiHeatSensitivity;
 }
 
 export interface CompLeaveEntry {
@@ -261,6 +263,8 @@ export function defaultSettings(): BankSettings {
     aiTokenEnabled: true,
     ccSwitchDbPath: '',
     usdToCnyRate: 7.2,
+    aiPetReaction: true,
+    aiHeatSensitivity: 'standard',
   };
 }
 
@@ -1546,12 +1550,63 @@ export interface AiBreakdownItem {
   costUsd: number;
 }
 
+export type AiHeatLevel = 'calm' | 'warm' | 'sprint' | 'overheat';
+export type AiHeatSensitivity = 'gentle' | 'standard' | 'intense';
+
+export const AI_HEAT_THRESHOLDS: Record<
+  AiHeatSensitivity,
+  { warm: number; sprint: number; overheat: number; label: string; hint: string }
+> = {
+  gentle: {
+    warm: 500_000,
+    sprint: 2_000_000,
+    overheat: 5_000_000,
+    label: '轻柔',
+    hint: '0.5M / 2M / 5M',
+  },
+  standard: {
+    warm: 2_000_000,
+    sprint: 8_000_000,
+    overheat: 15_000_000,
+    label: '标准',
+    hint: '2M / 8M / 15M',
+  },
+  intense: {
+    warm: 5_000_000,
+    sprint: 15_000_000,
+    overheat: 30_000_000,
+    label: '硬核',
+    hint: '5M / 15M / 30M',
+  },
+};
+
+export const AI_HEAT_META: Record<AiHeatLevel, { label: string; emoji: string; index: number }> = {
+  calm: { label: '平稳', emoji: '🧊', index: 0 },
+  warm: { label: '运转', emoji: '⚡', index: 1 },
+  sprint: { label: '冲刺', emoji: '🏃', index: 2 },
+  overheat: { label: '过载', emoji: '🔥', index: 3 },
+};
+
+export const AI_OVERHEAT_QUOTES: string[] = [
+  'Token 烧起来啦，小鲸快跑冒烟了💦',
+  '火力全开！这波算力拉满，稳住节奏🔥',
+  '显卡和算力一起起飞，小鲸全力跟跑中⚡',
+  '大单子来啦！小鲸擦把汗陪你冲过去💦',
+];
+
+export const AI_TODAY_MILESTONES: { tokens: number; label: string }[] = [
+  { tokens: 100_000_000, label: 'AI 破 100M 🔥' },
+  { tokens: 500_000_000, label: 'AI 破 500M 🚀' },
+  { tokens: 1_000_000_000, label: 'AI 破 1B 👑' },
+];
+
 export interface AiTokenSnapshot {
   available: boolean;
   dbPath: string;
   error: string | null;
   updatedAtMs: number;
   today: AiWindowStats;
+  last5m: AiWindowStats;
   last1h: AiWindowStats;
   last5h: AiWindowStats;
   hourly: AiHourlyBucket[];
@@ -1573,6 +1628,36 @@ export interface AiPeriodSummary {
 
 export function bankAiTokenEnabled(settings?: Partial<BankSettings>): boolean {
   return settings?.aiTokenEnabled !== false;
+}
+
+export function bankAiPetReaction(settings?: Partial<BankSettings>): boolean {
+  return settings?.aiPetReaction !== false;
+}
+
+export function bankAiHeatSensitivity(settings?: Partial<BankSettings>): AiHeatSensitivity {
+  const s = settings?.aiHeatSensitivity;
+  return s === 'gentle' || s === 'intense' ? s : 'standard';
+}
+
+export function bankAiHeatLevel(
+  last5mTokens: number,
+  sensitivity: AiHeatSensitivity = 'standard',
+): AiHeatLevel {
+  const n = Math.max(0, Number(last5mTokens) || 0);
+  const t = AI_HEAT_THRESHOLDS[sensitivity] ?? AI_HEAT_THRESHOLDS.standard;
+  if (n >= t.overheat) return 'overheat';
+  if (n >= t.sprint) return 'sprint';
+  if (n >= t.warm) return 'warm';
+  return 'calm';
+}
+
+export function bankAiTodayMilestoneIndex(todayTokens: number): number {
+  const n = Math.max(0, Number(todayTokens) || 0);
+  let count = 0;
+  for (const m of AI_TODAY_MILESTONES) {
+    if (n >= m.tokens) count++;
+  }
+  return count;
 }
 
 export function bankUsdToCnyRate(settings?: Partial<BankSettings>): number {

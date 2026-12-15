@@ -1,10 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Cpu, Flame, RefreshCw } from 'lucide-react';
 import {
+  AI_HEAT_META,
+  AiHeatLevel,
+  AiHeatSensitivity,
   AiTokenSnapshot,
   MaskMode,
   bankAiBurnRatePerHour,
   bankAiCacheHitRate,
+  bankAiHeatLevel,
   bankAiLeverageRatio,
   bankFormatAiAppLabel,
   bankFormatTokens,
@@ -14,6 +18,7 @@ import { ThemeTokens } from './theme';
 
 interface AiFuelCardProps {
   snapshot: AiTokenSnapshot;
+  sensitivity: AiHeatSensitivity;
   expanded: boolean;
   loading: boolean;
   maskMode: MaskMode;
@@ -24,8 +29,16 @@ interface AiFuelCardProps {
   onRefresh: () => void;
 }
 
+const HEAT_STEPS: { level: AiHeatLevel; label: string; activeCls: string }[] = [
+  { level: 'calm', label: '平稳', activeCls: 'bg-emerald-500/80' },
+  { level: 'warm', label: '运转', activeCls: 'bg-sky-500' },
+  { level: 'sprint', label: '冲刺', activeCls: 'bg-amber-500' },
+  { level: 'overheat', label: '过载', activeCls: 'bg-rose-500' },
+];
+
 export const AiFuelCard: React.FC<AiFuelCardProps> = ({
   snapshot,
+  sensitivity,
   expanded,
   loading,
   maskMode,
@@ -38,7 +51,18 @@ export const AiFuelCard: React.FC<AiFuelCardProps> = ({
   const [hoveredHour, setHoveredHour] = useState<number | null>(null);
 
   const currentHour = new Date().getHours();
-  const { today, last1h, last5h, hourly, topApps, topModels } = snapshot;
+  const { today, last5m, last1h, last5h, hourly, topApps, topModels } = snapshot;
+
+  const heat = bankAiHeatLevel(last5m?.totalTokens ?? 0, sensitivity);
+  const heatMeta = AI_HEAT_META[heat];
+  const heatPillCls =
+    heat === 'overheat'
+      ? themeClasses.dangerPill
+      : heat === 'sprint'
+        ? themeClasses.warnPill
+        : heat === 'warm'
+          ? themeClasses.infoPill
+          : themeClasses.neutralPill;
 
   const cacheHitPct = bankAiCacheHitRate(today);
   const burnRate5h = bankAiBurnRatePerHour(last5h.totalTokens);
@@ -74,9 +98,18 @@ export const AiFuelCard: React.FC<AiFuelCardProps> = ({
         <div className="flex items-center gap-1.5 min-w-0 text-xs">
           <Cpu size={13} className={`shrink-0 ${themeClasses.accentText}`} />
           <span className="font-medium shrink-0">AI 算力</span>
+          {heat !== 'calm' && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full border text-[9.5px] font-medium shrink-0 leading-none ${heatPillCls}`}
+            >
+              {heatMeta.emoji} {heatMeta.label}
+            </span>
+          )}
           <span className={`font-ledger-mono text-[11px] truncate ${themeClasses.sub}`}>
             今日 <strong className={themeClasses.root}>{bankFormatTokens(today.totalTokens)}</strong>
-            {' · '}近1h {bankFormatTokens(last1h.totalTokens)}
+            {(last5m?.totalTokens ?? 0) > 0
+              ? ` · 近5m ${bankFormatTokens(last5m.totalTokens)}`
+              : ` · 近1h ${bankFormatTokens(last1h.totalTokens)}`}
           </span>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -92,6 +125,45 @@ export const AiFuelCard: React.FC<AiFuelCardProps> = ({
       {/* Expanded Details */}
       {expanded && (
         <div className={`mt-2.5 pt-2.5 border-t border-dashed space-y-2.5 ${themeClasses.dashedDivider}`}>
+          {/* 4-Step Live 5-Minute Burn-Rate Tachometer */}
+          <div className={`rounded-xl px-2.5 py-2 space-y-1.5 ${themeClasses.subtleBg}`}>
+            <div className="flex items-center justify-between gap-2 text-[10.5px]">
+              <span className="font-medium flex items-center gap-1.5">
+                <span className={`px-1.5 py-0.5 rounded-full border text-[9.5px] leading-none ${heatPillCls}`}>
+                  {heatMeta.emoji} {heatMeta.label}
+                </span>
+                <span className={themeClasses.sub}>实时 5 分钟燃速</span>
+              </span>
+              <span className="font-ledger-mono font-semibold">
+                {bankFormatTokens(last5m?.totalTokens ?? 0)}
+                <span className={`ml-1 text-[9.5px] font-normal ${themeClasses.muted}`}>
+                  ({last5m?.requests ?? 0}次)
+                </span>
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5">
+              {HEAT_STEPS.map((step, idx) => {
+                const lit = idx <= heatMeta.index && ((last5m?.totalTokens ?? 0) > 0 || idx === 0);
+                return (
+                  <div key={step.level} className="space-y-0.5">
+                    <div
+                      className={`h-1.5 rounded-full transition-colors ${
+                        lit ? step.activeCls : themeClasses.trackBg
+                      }`}
+                    />
+                    <div
+                      className={`text-[9px] text-center ${
+                        idx === heatMeta.index ? `${themeClasses.root} font-semibold` : themeClasses.muted
+                      }`}
+                    >
+                      {step.label}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* 3 Window KPI Cards: 1h / 5h / Today */}
           <div className="grid grid-cols-3 gap-1.5">
             <div className={`rounded-xl px-2.5 py-2 ${themeClasses.subtleBg}`}>
