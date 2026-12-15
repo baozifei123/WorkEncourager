@@ -1,18 +1,37 @@
 mod ai_tokens;
+mod engine;
+#[cfg(target_os = "windows")]
+mod native_pet;
+#[cfg(target_os = "windows")]
+mod pet_assets;
 
 use ai_tokens::{AiPeriodSummary, AiTokenSnapshot};
-use serde::{Deserialize, Serialize};
+use engine::{EngineFrontendState, WorkBankEngine};
+#[cfg(target_os = "windows")]
+use native_pet::{NativePetHandle, PetEvent};
+use serde::Serialize;
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+};
 use tauri_plugin_dialog::DialogExt;
 
 struct QuittingFlag(AtomicBool);
+
+struct AppEngineState {
+    engine: Arc<Mutex<WorkBankEngine>>,
+    #[cfg(target_os = "windows")]
+    pet: NativePetHandle,
+}
 
 #[derive(Serialize)]
 pub struct InputSample {
@@ -20,12 +39,6 @@ pub struct InputSample {
     pub idle_ms: u64,
     pub last_input_ms: u64,
     pub is_locked: bool,
-}
-
-#[derive(Serialize)]
-pub struct WindowPos {
-    pub x: i32,
-    pub y: i32,
 }
 
 #[derive(Serialize)]
@@ -147,6 +160,41 @@ fn is_workstation_locked() -> bool {
     false
 }
 
+fn sample_os_input() -> InputSample {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    #[cfg(target_os = "windows")]
+    let idle_ms: u64 = unsafe {
+        use windows_sys::Win32::System::SystemInformation::GetTickCount;
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
+        if GetLastInputInfo(&mut info) != 0 {
+            let now_tick = GetTickCount();
+            now_tick.wrapping_sub(info.dwTime) as u64
+        } else {
+            0
+        }
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let idle_ms: u64 = 0;
+
+    let is_locked = is_workstation_locked();
+
+    InputSample {
+        now_ms,
+        idle_ms,
+        last_input_ms: now_ms.saturating_sub(idle_ms),
+        is_locked,
+    }
+}
+
 fn resolve_data_dir() -> PathBuf {
     if let Ok(env_dir) = std::env::var("WORKENCOURAGER_DATA_DIR") {
         let trimmed = env_dir.trim();
@@ -188,7 +236,8 @@ fn migrate_legacy_data_between(legacy_dir: &Path, target_dir: &Path) {
     let legacy_main = legacy_dir.join("workbank.json");
     let legacy_bak = legacy_dir.join("workbank.json.bak");
 
-    if !target_main.exists() && !target_bak.exists() && (legacy_main.exists() || legacy_bak.exists()) {
+    if !target_main.exists() && !target_bak.exists() && (legacy_main.exists() || legacy_bak.exists())
+    {
         if fs::create_dir_all(target_dir).is_ok() {
             if legacy_main.exists() {
                 let _ = fs::copy(&legacy_main, &target_main);
@@ -247,49 +296,11 @@ fn decode_text_auto(bytes: &[u8]) -> Result<String, String> {
 fn read_json_file(path: &Path) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| format!("读取失败: {e}"))?;
     let text = decode_text_auto(&bytes)?;
-    let _: serde_json::Value =
-        serde_json::from_str(&text).map_err(|e| format!("JSON 校验失败: {e}"))?;
+    let _: Value = serde_json::from_str(&text).map_err(|e| format!("JSON 校验失败: {e}"))?;
     Ok(text)
 }
 
-#[tauri::command]
-fn get_last_input_sample() -> InputSample {
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-
-    #[cfg(target_os = "windows")]
-    let idle_ms: u64 = unsafe {
-        use windows_sys::Win32::System::SystemInformation::GetTickCount;
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-        let mut info = LASTINPUTINFO {
-            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
-            dwTime: 0,
-        };
-        if GetLastInputInfo(&mut info) != 0 {
-            let now_tick = GetTickCount();
-            now_tick.wrapping_sub(info.dwTime) as u64
-        } else {
-            0
-        }
-    };
-
-    #[cfg(not(target_os = "windows"))]
-    let idle_ms: u64 = 0;
-
-    let is_locked = is_workstation_locked();
-
-    InputSample {
-        now_ms,
-        idle_ms,
-        last_input_ms: now_ms.saturating_sub(idle_ms),
-        is_locked,
-    }
-}
-
-#[tauri::command]
-fn load_ledger() -> LedgerReadResult {
+fn read_initial_ledger() -> LedgerReadResult {
     ensure_migrated_from_legacy();
     let dir = resolve_data_dir();
     let main_path = dir.join("workbank.json");
@@ -329,7 +340,9 @@ fn load_ledger() -> LedgerReadResult {
                     path: main_path.to_string_lossy().to_string(),
                     content: None,
                     from_backup: false,
-                    error: Some(format!("主账本与备份均损坏，已停止写入保护原数据：{primary_err}")),
+                    error: Some(format!(
+                        "主账本与备份均损坏，已停止写入保护原数据：{primary_err}"
+                    )),
                 };
             }
         }
@@ -351,25 +364,210 @@ fn load_ledger() -> LedgerReadResult {
     }
 }
 
+/// Push current engine state to the native pet (always, zero IPC) and to MainPanel (ONLY if currently open!).
+fn sync_views(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppEngineState>() else {
+        return;
+    };
+    let main_open = app.get_webview_window("main").is_some();
+    let (pet_state, frontend_opt) = {
+        let Ok(eng) = state.engine.lock() else {
+            return;
+        };
+        let ps = eng.pet_render_state();
+        let fs = if main_open {
+            Some(eng.frontend_state())
+        } else {
+            None
+        };
+        (ps, fs)
+    };
+    #[cfg(target_os = "windows")]
+    state.pet.push_state(pet_state);
+    #[cfg(not(target_os = "windows"))]
+    let _ = pet_state;
+
+    if let Some(fe) = frontend_opt {
+        let _ = app.emit_to("main", "workbank:engine-state", fe);
+    }
+}
+
+/* ── On-Demand Main Panel Lifecycle (Zero WebView2 RAM when closed!) ── */
+
+fn position_main_near_pet(app: &AppHandle, main_win: &tauri::WebviewWindow) {
+    #[cfg(target_os = "windows")]
+    let pet_rect = app
+        .try_state::<AppEngineState>()
+        .and_then(|s| s.pet.get_rect());
+    #[cfg(not(target_os = "windows"))]
+    let pet_rect: Option<(i32, i32, i32, i32)> = None;
+
+    let Some((pet_x, pet_y, pet_w, pet_h)) = pet_rect else {
+        let _ = main_win.center();
+        return;
+    };
+    let Ok(main_size) = main_win.outer_size() else {
+        return;
+    };
+    let monitors = main_win.available_monitors().unwrap_or_default();
+    let cx = pet_x + pet_w / 2;
+    let cy = pet_y + pet_h / 2;
+    let target_mon = monitors
+        .into_iter()
+        .find(|m| {
+            let a = m.work_area();
+            cx >= a.position.x
+                && cx < a.position.x + a.size.width as i32
+                && cy >= a.position.y
+                && cy < a.position.y + a.size.height as i32
+        })
+        .or_else(|| main_win.primary_monitor().ok().flatten());
+
+    let Some(mon) = target_mon else {
+        let _ = main_win.center();
+        return;
+    };
+
+    let area = mon.work_area();
+    let work_left = area.position.x;
+    let work_top = area.position.y;
+    let work_right = work_left + area.size.width as i32;
+    let work_bottom = work_top + area.size.height as i32;
+    let gap = (12.0 * mon.scale_factor()).round() as i32;
+    let panel_w = main_size.width as i32;
+    let panel_h = main_size.height as i32;
+
+    let mut left = pet_x - panel_w - gap;
+    let mut top = pet_y + pet_h - panel_h;
+    if left < work_left {
+        let right = pet_x + pet_w + gap;
+        left = if right + panel_w <= work_right {
+            right
+        } else {
+            work_left
+        };
+    }
+    left = left.clamp(work_left, (work_right - panel_w).max(work_left));
+    top = top.clamp(work_top, (work_bottom - panel_h).max(work_top));
+    let _ = main_win.set_position(PhysicalPosition::new(left, top));
+}
+
+fn open_or_focus_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        position_main_near_pet(app, &win);
+        return;
+    }
+
+    let always_on_top = app
+        .try_state::<AppEngineState>()
+        .and_then(|s| s.engine.lock().ok().map(|e| e.bank.settings.always_on_top))
+        .unwrap_or(false);
+
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html?view=main".into()))
+        .title("鲸脉 · WhalePulse")
+        .inner_size(496.0, 692.0)
+        .min_inner_size(440.0, 580.0)
+        .resizable(true)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(always_on_top)
+        .visible(false);
+
+    if let Ok(win) = builder.build() {
+        position_main_near_pet(app, &win);
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+fn destroy_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.destroy();
+    }
+}
+
+/* ── Tauri Commands ── */
+
+#[tauri::command]
+fn get_engine_state(app: AppHandle) -> Result<EngineFrontendState, String> {
+    let state = app
+        .try_state::<AppEngineState>()
+        .ok_or_else(|| "引擎未就绪".to_string())?;
+    let eng = state
+        .engine
+        .lock()
+        .map_err(|_| "引擎锁不可用".to_string())?;
+    Ok(eng.frontend_state())
+}
+
+#[tauri::command]
+fn update_settings_patch(app: AppHandle, patch: Value) -> Result<EngineFrontendState, String> {
+    let state = app
+        .try_state::<AppEngineState>()
+        .ok_or_else(|| "引擎未就绪".to_string())?;
+    let (fe, main_on_top) = {
+        let mut eng = state
+            .engine
+            .lock()
+            .map_err(|_| "引擎锁不可用".to_string())?;
+        eng.update_settings_patch(patch.clone())?;
+        (
+            eng.frontend_state(),
+            patch.get("alwaysOnTop").and_then(|v| v.as_bool()),
+        )
+    };
+    if let Some(on_top) = main_on_top {
+        if let Some(win) = app.get_webview_window("main") {
+            let _ = win.set_always_on_top(on_top);
+        }
+    }
+    sync_views(&app);
+    Ok(fe)
+}
+
+#[tauri::command]
+fn engine_action(
+    app: AppHandle,
+    action: String,
+    payload: Option<Value>,
+) -> Result<EngineFrontendState, String> {
+    let state = app
+        .try_state::<AppEngineState>()
+        .ok_or_else(|| "引擎未就绪".to_string())?;
+    let should_open_main = action == "end-signoff";
+    let fe = {
+        let mut eng = state
+            .engine
+            .lock()
+            .map_err(|_| "引擎锁不可用".to_string())?;
+        eng.apply_action(&action, payload)?;
+        eng.frontend_state()
+    };
+    if should_open_main {
+        open_or_focus_main_window(&app);
+    }
+    sync_views(&app);
+    Ok(fe)
+}
+
+#[tauri::command]
+fn get_last_input_sample() -> InputSample {
+    sample_os_input()
+}
+
+#[tauri::command]
+fn load_ledger() -> LedgerReadResult {
+    read_initial_ledger()
+}
+
 #[tauri::command]
 fn save_ledger(content: String) -> Result<String, String> {
-    let _: serde_json::Value =
-        serde_json::from_str(&content).map_err(|e| format!("拒绝写入非法 JSON: {e}"))?;
-    let dir = resolve_data_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("无法创建账本目录: {e}"))?;
-
-    let main_path = dir.join("workbank.json");
-    let bak_path = dir.join("workbank.json.bak");
-    let tmp_path = dir.join("workbank.json.tmp");
-
-    fs::write(&tmp_path, content.as_bytes()).map_err(|e| format!("写入临时文件失败: {e}"))?;
-    if main_path.exists() {
-        let _ = fs::copy(&main_path, &bak_path);
-    }
-    fs::copy(&tmp_path, &main_path).map_err(|e| format!("覆盖主账本失败: {e}"))?;
-    let _ = fs::remove_file(&tmp_path);
-
-    Ok(main_path.to_string_lossy().to_string())
+    let path = engine::save_ledger_atomic(&resolve_data_dir(), &content)?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -408,7 +606,6 @@ fn export_text_file(
     if let Some(file_path) = picked {
         let path_str = file_path.to_string();
         let mut bytes = Vec::new();
-        // Add UTF-8 BOM for CSV so Excel opens Chinese cleanly
         if extension.eq_ignore_ascii_case("csv") {
             bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
         }
@@ -422,55 +619,55 @@ fn export_text_file(
 
 #[tauri::command]
 fn toggle_main_window(app: AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        if win.is_visible().unwrap_or(false) {
-            let _ = win.hide();
-        } else {
-            let _ = win.unminimize();
-            let _ = win.show();
-            let _ = win.set_focus();
-        }
+    if app.get_webview_window("main").is_some() {
+        destroy_main_window(&app);
+    } else {
+        open_or_focus_main_window(&app);
     }
 }
 
 #[tauri::command]
 fn show_main_window(app: AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.unminimize();
-        let _ = win.show();
-        let _ = win.set_focus();
-    }
+    open_or_focus_main_window(&app);
 }
 
 #[tauri::command]
 fn hide_main_window(app: AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.hide();
-    }
+    destroy_main_window(&app);
 }
 
 #[tauri::command]
 fn set_pet_visible(app: AppHandle, visible: bool) {
-    if visible {
-        restore_and_ensure_pet_onscreen(&app, false);
-        let _ = app.emit("workbank:pet-visible", true);
-    } else if let Some(win) = app.get_webview_window("pet") {
-        let _ = win.hide();
-        let _ = app.emit("workbank:pet-visible", false);
+    if let Some(state) = app.try_state::<AppEngineState>() {
+        if let Ok(mut eng) = state.engine.lock() {
+            eng.pet_visible = visible;
+        }
+        #[cfg(target_os = "windows")]
+        state.pet.set_visible(visible);
     }
+    sync_views(&app);
 }
 
 #[tauri::command]
 fn reset_pet_position(app: AppHandle) {
-    restore_and_ensure_pet_onscreen(&app, true);
-    let _ = app.emit("workbank:pet-visible", true);
+    if let Some(state) = app.try_state::<AppEngineState>() {
+        if let Ok(mut eng) = state.engine.lock() {
+            eng.pet_visible = true;
+        }
+        #[cfg(target_os = "windows")]
+        state.pet.reset_position();
+    }
+    sync_views(&app);
 }
 
 #[tauri::command]
 fn set_pet_always_on_top(app: AppHandle, on_top: bool) {
-    if let Some(win) = app.get_webview_window("pet") {
-        let _ = win.set_always_on_top(on_top);
+    if let Some(state) = app.try_state::<AppEngineState>() {
+        if let Ok(mut eng) = state.engine.lock() {
+            eng.bank.settings.pet_on_top = on_top;
+        }
     }
+    sync_views(&app);
 }
 
 #[tauri::command]
@@ -478,234 +675,6 @@ fn set_main_always_on_top(app: AppHandle, on_top: bool) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.set_always_on_top(on_top);
     }
-}
-
-fn is_sentinel_coord(x: i32, y: i32) -> bool {
-    x <= -16_000 || y <= -16_000
-}
-
-fn monitor_containing_rect(
-    win: &WebviewWindow,
-    x: i32,
-    y: i32,
-    w: i32,
-    h: i32,
-) -> Option<tauri::Monitor> {
-    if is_sentinel_coord(x, y) {
-        return None;
-    }
-    let monitors = win.available_monitors().ok()?;
-    let cx = x.saturating_add(w / 2);
-    let cy = y.saturating_add(h / 2);
-    // 1. Prefer monitor containing window center
-    for mon in &monitors {
-        let area = mon.work_area();
-        let left = area.position.x;
-        let top = area.position.y;
-        let right = left + area.size.width as i32;
-        let bottom = top + area.size.height as i32;
-        if cx >= left && cx < right && cy >= top && cy < bottom {
-            return Some(mon.clone());
-        }
-    }
-    // 2. Fallback: monitor with at least 48px overlap on both axes (e.g. edge-tucked pet)
-    for mon in &monitors {
-        let area = mon.work_area();
-        let left = area.position.x;
-        let top = area.position.y;
-        let right = left + area.size.width as i32;
-        let bottom = top + area.size.height as i32;
-        let ox = (x + w).min(right) - x.max(left);
-        let oy = (y + h).min(bottom) - y.max(top);
-        if ox >= 48 && oy >= 48 {
-            return Some(mon.clone());
-        }
-    }
-    None
-}
-
-fn default_pet_home_position(win: &WebviewWindow, pet_w: i32, pet_h: i32) -> Option<PhysicalPosition<i32>> {
-    let mon = win
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| monitor_for_window(win))?;
-    let area = mon.work_area();
-    let margin = (18.0 * mon.scale_factor()).round() as i32;
-    let x = (area.position.x + area.size.width as i32 - pet_w - margin)
-        .max(area.position.x + margin);
-    let y = (area.position.y + area.size.height as i32 - pet_h - margin)
-        .max(area.position.y + margin);
-    Some(PhysicalPosition::new(x, y))
-}
-
-fn restore_and_ensure_pet_onscreen(app: &AppHandle, force_home: bool) {
-    let Some(win) = app.get_webview_window("pet") else {
-        return;
-    };
-    let _ = win.unminimize();
-    let _ = win.show();
-
-    // Recover from Windows minimized bar size (e.g. 190x31) if corrupted
-    if let Ok(sz) = win.outer_size() {
-        if sz.width < 160 || sz.height < 180 {
-            let _ = win.set_size(LogicalSize::new(224.0, 265.0));
-        }
-    }
-
-    let size = win.outer_size().ok();
-    let scale = monitor_for_window(&win)
-        .map(|m| m.scale_factor())
-        .unwrap_or(1.0);
-    let pet_w = size
-        .map(|s| s.width as i32)
-        .unwrap_or((224.0 * scale).round() as i32);
-    let pet_h = size
-        .map(|s| s.height as i32)
-        .unwrap_or((265.0 * scale).round() as i32);
-
-    let needs_reset = force_home
-        || match win.outer_position() {
-            Ok(pos) => monitor_containing_rect(&win, pos.x, pos.y, pet_w, pet_h).is_none(),
-            Err(_) => true,
-        };
-
-    if needs_reset {
-        if let Some(home) = default_pet_home_position(&win, pet_w, pet_h) {
-            let _ = win.set_position(home);
-            let _ = app.emit("workbank:pet-action", format!("pet-moved:{},{}", home.x, home.y));
-        }
-    }
-    let _ = win.emit("workbank:pet-restored", true);
-}
-
-#[tauri::command]
-fn get_pet_position(app: AppHandle) -> Option<WindowPos> {
-    let win = app.get_webview_window("pet")?;
-    if win.is_minimized().unwrap_or(false) {
-        return None;
-    }
-    let pos = win.outer_position().ok()?;
-    let size = win.outer_size().ok()?;
-    if is_sentinel_coord(pos.x, pos.y) || size.width < 120 || size.height < 120 {
-        return None;
-    }
-    monitor_containing_rect(&win, pos.x, pos.y, size.width as i32, size.height as i32)?;
-    Some(WindowPos { x: pos.x, y: pos.y })
-}
-
-fn monitor_for_window(win: &WebviewWindow) -> Option<tauri::Monitor> {
-    win.current_monitor()
-        .ok()
-        .flatten()
-        .or_else(|| win.primary_monitor().ok().flatten())
-}
-
-#[tauri::command]
-fn position_pet_window(app: AppHandle, x: i32, y: i32) {
-    let Some(win) = app.get_webview_window("pet") else {
-        return;
-    };
-    if win.is_minimized().unwrap_or(false) {
-        let _ = win.unminimize();
-    }
-    if let Ok(sz) = win.outer_size() {
-        if sz.width < 160 || sz.height < 180 {
-            let _ = win.set_size(LogicalSize::new(224.0, 265.0));
-        }
-    }
-    let pet_size = win.outer_size().ok();
-    let fallback_scale = monitor_for_window(&win)
-        .map(|m| m.scale_factor())
-        .unwrap_or(1.0);
-    let pet_w = pet_size
-        .map(|s| s.width as i32)
-        .unwrap_or((224.0 * fallback_scale).round() as i32);
-    let pet_h = pet_size
-        .map(|s| s.height as i32)
-        .unwrap_or((265.0 * fallback_scale).round() as i32);
-
-    // Self-heal corrupted sentinel coordinates (e.g. -32000 from Win+D) back to primary monitor home
-    if is_sentinel_coord(x, y) {
-        if let Some(home) = default_pet_home_position(&win, pet_w, pet_h) {
-            let _ = win.set_position(home);
-            let _ = app.emit("workbank:pet-action", format!("pet-moved:{},{}", home.x, home.y));
-        }
-        return;
-    }
-
-    // Match the monitor containing (x, y) across all monitors (full multi-monitor support)
-    let target_mon = monitor_containing_rect(&win, x, y, pet_w, pet_h)
-        .or_else(|| win.primary_monitor().ok().flatten())
-        .or_else(|| monitor_for_window(&win));
-
-    let (clamped_x, clamped_y) = if let Some(mon) = target_mon {
-        let area = mon.work_area();
-        let min_x = area.position.x;
-        let min_y = area.position.y;
-        let max_x = (area.position.x + area.size.width as i32 - pet_w).max(min_x);
-        let max_y = (area.position.y + area.size.height as i32 - pet_h).max(min_y);
-        (x.clamp(min_x, max_x), y.clamp(min_y, max_y))
-    } else {
-        (x, y)
-    };
-    let _ = win.set_position(PhysicalPosition::new(clamped_x, clamped_y));
-}
-
-#[tauri::command]
-fn snap_main_near_pet(app: AppHandle) {
-    let (Some(main_win), Some(pet_win)) = (
-        app.get_webview_window("main"),
-        app.get_webview_window("pet"),
-    ) else {
-        return;
-    };
-
-    let (Ok(pet_pos), Ok(pet_size), Ok(main_size), Some(mon)) = (
-        pet_win.outer_position(),
-        pet_win.outer_size(),
-        main_win.outer_size(),
-        monitor_for_window(&pet_win),
-    ) else {
-        return;
-    };
-
-    let area = mon.work_area();
-    let work_left = area.position.x;
-    let work_top = area.position.y;
-    let work_right = work_left + area.size.width as i32;
-    let work_bottom = work_top + area.size.height as i32;
-
-    let gap = (12.0 * mon.scale_factor()).round() as i32;
-    let panel_w = main_size.width as i32;
-    let panel_h = main_size.height as i32;
-    let pet_w = pet_size.width as i32;
-    let pet_h = pet_size.height as i32;
-
-    let mut left = pet_pos.x - panel_w - gap;
-    let mut top = pet_pos.y + pet_h - panel_h;
-    if left < work_left {
-        let right = pet_pos.x + pet_w + gap;
-        left = if right + panel_w <= work_right {
-            right
-        } else {
-            work_left
-        };
-    }
-    if left + panel_w > work_right {
-        left = work_right - panel_w;
-    }
-    if left < work_left {
-        left = work_left;
-    }
-    if top + panel_h > work_bottom {
-        top = work_bottom - panel_h;
-    }
-    if top < work_top {
-        top = work_top;
-    }
-
-    let _ = main_win.set_position(PhysicalPosition::new(left, top));
 }
 
 #[tauri::command]
@@ -726,8 +695,6 @@ fn get_auto_launch() -> bool {
     }
 }
 
-/// If auto-launch is enabled in HKCU Run but points to a stale executable path
-/// (such as legacy `%LOCALAPPDATA%\上班鼓励器\work-encourager.exe`), point it to the current exe.
 fn repair_auto_launch_path_if_enabled() {
     #[cfg(target_os = "windows")]
     {
@@ -740,7 +707,6 @@ fn repair_auto_launch_path_if_enabled() {
         };
         let exe_str = exe.to_string_lossy();
         let lower = exe_str.to_lowercase();
-        // Never overwrite installed auto-launch path when running a debug dev binary
         if lower.contains("\\target\\debug\\") || lower.contains("tauri-target-cache\\debug\\") {
             return;
         }
@@ -842,6 +808,19 @@ fn import_custom_pet_image(app: AppHandle) -> Result<Option<String>, String> {
         fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败: {e}"))?;
     }
     fs::write(&dest, &bytes).map_err(|e| format!("保存自定义图片失败: {e}"))?;
+
+    if let Some(state) = app.try_state::<AppEngineState>() {
+        if let Ok(mut eng) = state.engine.lock() {
+            eng.has_custom_skin = true;
+            eng.bank.settings.pet_skin = "custom".into();
+            eng.dirty = true;
+            let _ = eng.flush_now();
+        }
+        #[cfg(target_os = "windows")]
+        state.pet.reload_custom_image();
+    }
+    sync_views(&app);
+
     Ok(Some(format!("data:{mime};base64,{}", encode_base64(&bytes))))
 }
 
@@ -857,110 +836,25 @@ fn get_custom_pet_image() -> Option<String> {
 }
 
 #[tauri::command]
-fn clear_custom_pet_image() -> Result<(), String> {
+fn clear_custom_pet_image(app: AppHandle) -> Result<(), String> {
     let path = custom_pet_image_path();
     if path.exists() {
         fs::remove_file(&path).map_err(|e| format!("删除自定义图片失败: {e}"))?;
     }
+    if let Some(state) = app.try_state::<AppEngineState>() {
+        if let Ok(mut eng) = state.engine.lock() {
+            eng.has_custom_skin = false;
+            if eng.bank.settings.pet_skin == "custom" {
+                eng.bank.settings.pet_skin = "default".into();
+                eng.dirty = true;
+                let _ = eng.flush_now();
+            }
+        }
+        #[cfg(target_os = "windows")]
+        state.pet.reload_custom_image();
+    }
+    sync_views(&app);
     Ok(())
-}
-
-#[tauri::command]
-fn set_pet_scale(app: AppHandle, scale: f64) {
-    resize_pet_anchored(&app, scale, false);
-}
-
-#[tauri::command]
-fn set_pet_expanded(app: AppHandle, expanded: bool, scale: f64) {
-    resize_pet_anchored(&app, scale, expanded);
-}
-
-fn resize_pet_anchored(app: &AppHandle, scale: f64, expanded: bool) {
-    let clamped = scale.clamp(0.75, 1.35);
-    let Some(win) = app.get_webview_window("pet") else {
-        return;
-    };
-    let old_pos = win.outer_position().ok();
-    let old_size = win.outer_size().ok();
-
-    let target_w = if expanded {
-        (224.0 * clamped).max(264.0)
-    } else {
-        (224.0 * clamped).max(204.0)
-    };
-    let target_h = if expanded {
-        265.0 * clamped + 128.0
-    } else {
-        265.0 * clamped
-    };
-
-    let _ = win.set_size(LogicalSize::new(target_w, target_h));
-
-    if let (Some(op), Some(os), Ok(ns), Some(mon)) = (
-        old_pos,
-        old_size,
-        win.outer_size(),
-        monitor_for_window(&win),
-    ) {
-        let area = mon.work_area();
-        let min_x = area.position.x;
-        let min_y = area.position.y;
-        let max_x = (area.position.x + area.size.width as i32 - ns.width as i32).max(min_x);
-        let max_y = (area.position.y + area.size.height as i32 - ns.height as i32).max(min_y);
-
-        // Anchor bottom & horizontal center so the whale's feet never jump
-        let anchor_bottom = op.y + os.height as i32;
-        let anchor_cx = op.x + (os.width as i32) / 2;
-        let new_x = (anchor_cx - (ns.width as i32) / 2).clamp(min_x, max_x);
-        let new_y = (anchor_bottom - ns.height as i32).clamp(min_y, max_y);
-        let _ = win.set_position(PhysicalPosition::new(new_x, new_y));
-    }
-}
-
-#[tauri::command]
-fn check_pet_edge_dock(app: AppHandle) -> Option<String> {
-    let win = app.get_webview_window("pet")?;
-    let pos = win.outer_position().ok()?;
-    let size = win.outer_size().ok()?;
-    let mon = monitor_for_window(&win)?;
-    let area = mon.work_area();
-    let threshold = (28.0 * mon.scale_factor()).round() as i32;
-    let left_edge = area.position.x;
-    let right_edge = area.position.x + area.size.width as i32;
-
-    if pos.x <= left_edge + threshold {
-        Some("left".into())
-    } else if pos.x + size.width as i32 >= right_edge - threshold {
-        Some("right".into())
-    } else {
-        None
-    }
-}
-
-#[tauri::command]
-fn set_pet_edge_tucked(app: AppHandle, side: String, tucked: bool) {
-    let Some(win) = app.get_webview_window("pet") else {
-        return;
-    };
-    let (Ok(pos), Ok(size), Some(mon)) =
-        (win.outer_position(), win.outer_size(), monitor_for_window(&win))
-    else {
-        return;
-    };
-    let area = mon.work_area();
-    let peek = (68.0 * mon.scale_factor()).round() as i32;
-    let left_edge = area.position.x;
-    let right_edge = area.position.x + area.size.width as i32;
-    let w = size.width as i32;
-
-    let target_x = match (side.as_str(), tucked) {
-        ("left", true) => left_edge - (w - peek).max(0),
-        ("left", false) => left_edge,
-        ("right", true) => right_edge - peek.min(w),
-        ("right", false) => right_edge - w,
-        _ => return,
-    };
-    let _ = win.set_position(PhysicalPosition::new(target_x, pos.y));
 }
 
 #[tauri::command]
@@ -1002,166 +896,6 @@ fn save_binary_file(
     let bytes = decode_base64(&base64_data)?;
     fs::write(&path_str, bytes).map_err(|e| format!("保存文件失败: {e}"))?;
     Ok(Some(path_str))
-}
-
-#[tauri::command]
-fn broadcast_pet_snapshot(app: AppHandle, payload: serde_json::Value) {
-    let _ = app.emit("workbank:pet-snapshot", payload);
-}
-
-#[tauri::command]
-fn trigger_action_from_pet(app: AppHandle, action: String) {
-    let _ = app.emit("workbank:pet-action", action);
-}
-
-#[derive(Deserialize)]
-pub struct PetMenuState {
-    pub tracking: bool,
-    pub skin: String,
-    pub has_custom_skin: bool,
-    pub theme: Option<String>,
-    pub pet_scale: f64,
-    pub mini_mode: String,
-    pub pet_edge_hide: bool,
-    pub sprint_active: bool,
-    pub sprint_remaining: String,
-}
-
-#[tauri::command]
-fn show_pet_context_menu(
-    app: AppHandle,
-    window: WebviewWindow,
-    state: PetMenuState,
-) -> Result<(), String> {
-    let toggle_main = MenuItem::with_id(&app, "pet_toggle_main", "打开 / 收起工时面板", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let cycle_mask = MenuItem::with_id(&app, "pet_cycle_mask", "切换隐私遮罩（全遮 / 半隐 / 明文）", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let toggle_track = MenuItem::with_id(
-        &app,
-        "pet_toggle_tracking",
-        if state.tracking { "暂停计时" } else { "开始计时" },
-        true,
-        None::<&str>,
-    )
-    .map_err(|e| e.to_string())?;
-
-    // Sprint submenu
-    let sprint_25 = MenuItem::with_id(&app, "pet_sprint_25", "专注冲刺 25 分钟", !state.sprint_active, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let sprint_45 = MenuItem::with_id(&app, "pet_sprint_45", "专注冲刺 45 分钟", !state.sprint_active, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let sprint_stop_label = if state.sprint_active && !state.sprint_remaining.is_empty() {
-        format!("结束当前冲刺（余 {}）", state.sprint_remaining)
-    } else {
-        "结束当前冲刺".to_string()
-    };
-    let sprint_stop = MenuItem::with_id(&app, "pet_sprint_stop", &sprint_stop_label, state.sprint_active, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let sprint_sub = Submenu::with_items(&app, "专注冲刺", true, &[&sprint_25, &sprint_45, &sprint_stop])
-        .map_err(|e| e.to_string())?;
-
-    // Fun interaction submenu
-    let fortune_item = MenuItem::with_id(&app, "pet_fortune", "抽今日好运签", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let feed_fish = MenuItem::with_id(&app, "pet_feed_fish", "投喂小鱼干", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let feed_coffee = MenuItem::with_id(&app, "pet_feed_coffee", "请小鲸喝冰美式", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let interact_sub = Submenu::with_items(&app, "互动一下", true, &[&fortune_item, &feed_fish, &feed_coffee])
-        .map_err(|e| e.to_string())?;
-
-    // Skin submenu
-    let skin_default = CheckMenuItem::with_id(&app, "pet_skin_default", "默认小鲸", true, state.skin == "default", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let skin_warm = CheckMenuItem::with_id(&app, "pet_skin_warm-assistant", "暖色伪装", true, state.skin == "warm-assistant", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let skin_armored = CheckMenuItem::with_id(&app, "pet_skin_armored-whale", "紫翼伪装", true, state.skin == "armored-whale", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let skin_cyber = CheckMenuItem::with_id(&app, "pet_skin_cyber-whale", "星核机能", true, state.skin == "cyber-whale", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let skin_mecha = CheckMenuItem::with_id(&app, "pet_skin_mecha-whale", "重装机甲", true, state.skin == "mecha-whale", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let skin_custom = CheckMenuItem::with_id(
-        &app,
-        "pet_skin_custom",
-        if state.has_custom_skin { "自定义图片" } else { "自定义图片（请先在设置导入）" },
-        state.has_custom_skin,
-        state.skin == "custom",
-        None::<&str>,
-    )
-    .map_err(|e| e.to_string())?;
-    let skin_sub = Submenu::with_items(
-        &app,
-        "切换皮肤",
-        true,
-        &[&skin_default, &skin_warm, &skin_armored, &skin_cyber, &skin_mecha, &skin_custom],
-    )
-    .map_err(|e| e.to_string())?;
-
-    // Theme submenu
-    let cur_theme = state.theme.as_deref().unwrap_or("deep");
-    let theme_deep = CheckMenuItem::with_id(&app, "pet_theme_deep", "深海存折", true, cur_theme == "deep", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let theme_cream = CheckMenuItem::with_id(&app, "pet_theme_cream", "围裙纸", true, cur_theme == "cream", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let theme_glass = CheckMenuItem::with_id(&app, "pet_theme_glass", "海雾玻璃", true, cur_theme == "glass", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let theme_sub = Submenu::with_items(&app, "切换主题", true, &[&theme_deep, &theme_cream, &theme_glass])
-        .map_err(|e| e.to_string())?;
-
-    // Scale submenu
-    let scale_80 = CheckMenuItem::with_id(&app, "pet_scale_0.8", "小巧（80%）", true, (state.pet_scale - 0.8).abs() < 0.05, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let scale_100 = CheckMenuItem::with_id(&app, "pet_scale_1", "标准（100%）", true, (state.pet_scale - 1.0).abs() < 0.05, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let scale_125 = CheckMenuItem::with_id(&app, "pet_scale_1.25", "大号（125%）", true, (state.pet_scale - 1.25).abs() < 0.05, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let scale_sub = Submenu::with_items(&app, "桌宠尺寸", true, &[&scale_80, &scale_100, &scale_125])
-        .map_err(|e| e.to_string())?;
-
-    // Mini bar mode submenu
-    let mini_always = CheckMenuItem::with_id(&app, "pet_mini_always", "常显", true, state.mini_mode == "always", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let mini_hover = CheckMenuItem::with_id(&app, "pet_mini_hover", "仅悬停显示", true, state.mini_mode == "hover", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let mini_hidden = CheckMenuItem::with_id(&app, "pet_mini_hidden", "隐藏", true, state.mini_mode == "hidden", None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let mini_sub = Submenu::with_items(&app, "迷你信息条", true, &[&mini_always, &mini_hover, &mini_hidden])
-        .map_err(|e| e.to_string())?;
-
-    let edge_hide = CheckMenuItem::with_id(&app, "pet_toggle_edge_hide", "贴边自动半藏", true, state.pet_edge_hide, None::<&str>)
-        .map_err(|e| e.to_string())?;
-
-    let sep1 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
-    let sep2 = PredefinedMenuItem::separator(&app).map_err(|e| e.to_string())?;
-    let open_dir_item = MenuItem::with_id(&app, "pet_open_dir", "打开账本目录", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-    let quit_item = MenuItem::with_id(&app, "pet_quit", "彻底退出鲸脉", true, None::<&str>)
-        .map_err(|e| e.to_string())?;
-
-    let menu = Menu::with_items(
-        &app,
-        &[
-            &toggle_main,
-            &cycle_mask,
-            &toggle_track,
-            &sep1,
-            &interact_sub,
-            &sprint_sub,
-            &skin_sub,
-            &theme_sub,
-            &scale_sub,
-            &mini_sub,
-            &edge_hide,
-            &sep2,
-            &open_dir_item,
-            &quit_item,
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-
-    window.popup_menu(&menu).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1221,39 +955,21 @@ fn quit_app(app: AppHandle) {
     if let Some(flag) = app.try_state::<QuittingFlag>() {
         flag.0.store(true, Ordering::SeqCst);
     }
+    if let Some(state) = app.try_state::<AppEngineState>() {
+        if let Ok(mut eng) = state.engine.lock() {
+            eng.flush_if_dirty();
+        }
+        #[cfg(target_os = "windows")]
+        state.pet.shutdown();
+    }
     app.exit(0);
-}
-
-fn should_start_hidden() -> bool {
-    ensure_migrated_from_legacy();
-    let dir = resolve_data_dir();
-    let main_path = dir.join("workbank.json");
-    let bak_path = dir.join("workbank.json.bak");
-    let text = if main_path.exists() {
-        read_json_file(&main_path).ok()
-    } else if bak_path.exists() {
-        read_json_file(&bak_path).ok()
-    } else {
-        // First-time launch with no saved ledger yet: show main panel so user can configure salary
-        return false;
-    };
-    let Some(raw) = text else {
-        return false;
-    };
-    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return false;
-    };
-    val.get("settings")
-        .and_then(|s| s.get("startHidden"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(true)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app.clone());
+            open_or_focus_main_window(app);
         }))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -1261,34 +977,127 @@ pub fn run() {
             ensure_migrated_from_legacy();
             repair_auto_launch_path_if_enabled();
 
-            if !should_start_hidden() {
-                show_main_window(app.handle().clone());
+            let data_dir = resolve_data_dir();
+            let loaded = read_initial_ledger();
+            let has_saved_ledger = loaded.content.is_some();
+            let has_custom = custom_pet_image_path().exists();
+
+            let engine = WorkBankEngine::init(
+                data_dir,
+                loaded.content,
+                loaded.from_backup,
+                loaded.error,
+                has_custom,
+            );
+            let start_hidden = if has_saved_ledger {
+                engine.bank.settings.start_hidden
+            } else {
+                false
+            };
+            let initial_pet_state = engine.pet_render_state();
+            let engine_arc = Arc::new(Mutex::new(engine));
+
+            #[cfg(target_os = "windows")]
+            let pet_handle = {
+                let handle_for_cb = app.handle().clone();
+                let engine_for_cb = Arc::clone(&engine_arc);
+                NativePetHandle::spawn(
+                    initial_pet_state,
+                    custom_pet_image_path(),
+                    Arc::new(move |ev| match ev {
+                        PetEvent::ToggleMain => {
+                            let h = handle_for_cb.clone();
+                            let _ = handle_for_cb.run_on_main_thread(move || {
+                                toggle_main_window(h);
+                            });
+                        }
+                        PetEvent::EngineAction(act) => {
+                            let open_main = act == "end-signoff";
+                            if let Ok(mut eng) = engine_for_cb.lock() {
+                                let _ = eng.apply_action(&act, None);
+                            }
+                            let h = handle_for_cb.clone();
+                            let _ = handle_for_cb.run_on_main_thread(move || {
+                                if open_main {
+                                    open_or_focus_main_window(&h);
+                                }
+                                sync_views(&h);
+                            });
+                        }
+                        PetEvent::OpenDataDir => {
+                            let _ = open_data_dir();
+                        }
+                        PetEvent::QuitApp => {
+                            let h = handle_for_cb.clone();
+                            let _ = handle_for_cb.run_on_main_thread(move || {
+                                quit_app(h);
+                            });
+                        }
+                        PetEvent::FlushBeforeShutdown => {
+                            if let Ok(mut eng) = engine_for_cb.lock() {
+                                eng.flush_if_dirty();
+                            }
+                        }
+                    }),
+                )
+            };
+            #[cfg(not(target_os = "windows"))]
+            let _ = initial_pet_state;
+
+            app.manage(AppEngineState {
+                engine: Arc::clone(&engine_arc),
+                #[cfg(target_os = "windows")]
+                pet: pet_handle,
+            });
+
+            // 1-second authoritative Rust background daemon thread (zero WebView2 required!)
+            {
+                let bg_handle = app.handle().clone();
+                let bg_engine = Arc::clone(&engine_arc);
+                std::thread::Builder::new()
+                    .name("whalepulse-daemon".into())
+                    .spawn(move || {
+                        loop {
+                            std::thread::sleep(Duration::from_secs(1));
+                            if bg_handle
+                                .try_state::<QuittingFlag>()
+                                .map(|f| f.0.load(Ordering::SeqCst))
+                                .unwrap_or(false)
+                            {
+                                break;
+                            }
+                            let sample = sample_os_input();
+                            if let Ok(mut eng) = bg_engine.lock() {
+                                eng.tick_1s(sample.idle_ms, sample.is_locked);
+                            }
+                            sync_views(&bg_handle);
+                        }
+                    })
+                    .expect("spawn whalepulse daemon thread");
             }
 
-            // Place pet window near bottom-right of primary monitor on first launch (DPI-aware)
-            if let Some(pet) = app.get_webview_window("pet") {
-                if let Some(mon) = monitor_for_window(&pet) {
-                    let area = mon.work_area();
-                    let scale = mon.scale_factor();
-                    let pet_w = (224.0 * scale).round() as i32;
-                    let pet_h = (265.0 * scale).round() as i32;
-                    let margin = (18.0 * scale).round() as i32;
-                    let x = (area.position.x + area.size.width as i32 - pet_w - margin)
-                        .max(area.position.x + margin);
-                    let y = (area.position.y + area.size.height as i32 - pet_h - margin)
-                        .max(area.position.y + margin);
-                    let _ = pet.set_position(PhysicalPosition::new(x, y));
-                }
+            if !start_hidden {
+                open_or_focus_main_window(app.handle());
             }
 
-            // Tray menu
+            // System tray menu
             let open_item = MenuItem::with_id(app, "open", "打开鲸脉主面板", true, None::<&str>)?;
             let pet_item = MenuItem::with_id(app, "toggle_pet", "显示 / 隐藏桌面宠物", true, None::<&str>)?;
             let reset_pet_item = MenuItem::with_id(app, "reset_pet_pos", "召回桌宠到主屏（重置位置）", true, None::<&str>)?;
             let mask_item = MenuItem::with_id(app, "cycle_mask", "切换隐私遮罩", true, None::<&str>)?;
             let dir_item = MenuItem::with_id(app, "open_dir", "打开账本目录", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "彻底退出鲸脉", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_item, &pet_item, &reset_pet_item, &mask_item, &dir_item, &quit_item])?;
+            let menu = Menu::with_items(
+                app,
+                &[
+                    &open_item,
+                    &pet_item,
+                    &reset_pet_item,
+                    &mask_item,
+                    &dir_item,
+                    &quit_item,
+                ],
+            )?;
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 let _ = TrayIconBuilder::new()
@@ -1296,23 +1105,22 @@ pub fn run() {
                     .tooltip("鲸脉 · 工时与算力伴侣")
                     .menu(&menu)
                     .on_menu_event(|handle, event| match event.id.as_ref() {
-                        "open" => show_main_window(handle.clone()),
+                        "open" => open_or_focus_main_window(handle),
                         "toggle_pet" => {
-                            if let Some(pet) = handle.get_webview_window("pet") {
-                                let showing = pet.is_visible().unwrap_or(false)
-                                    && !pet.is_minimized().unwrap_or(false);
-                                if showing {
-                                    set_pet_visible(handle.clone(), false);
-                                } else {
-                                    set_pet_visible(handle.clone(), true);
+                            let cur_vis = handle
+                                .try_state::<AppEngineState>()
+                                .and_then(|s| s.engine.lock().ok().map(|e| e.pet_visible))
+                                .unwrap_or(true);
+                            set_pet_visible(handle.clone(), !cur_vis);
+                        }
+                        "reset_pet_pos" => reset_pet_position(handle.clone()),
+                        "cycle_mask" => {
+                            if let Some(state) = handle.try_state::<AppEngineState>() {
+                                if let Ok(mut eng) = state.engine.lock() {
+                                    let _ = eng.apply_action("cycle-mask", None);
                                 }
                             }
-                        }
-                        "reset_pet_pos" => {
-                            reset_pet_position(handle.clone());
-                        }
-                        "cycle_mask" => {
-                            let _ = handle.emit("workbank:pet-action", "cycle-mask");
+                            sync_views(handle);
                         }
                         "open_dir" => {
                             let _ = open_data_dir();
@@ -1335,57 +1143,6 @@ pub fn run() {
 
             Ok(())
         })
-        .on_menu_event(|handle, event| {
-            let id = event.id.as_ref();
-            match id {
-                "pet_toggle_main" => {
-                    toggle_main_window(handle.clone());
-                    snap_main_near_pet(handle.clone());
-                }
-                "pet_cycle_mask" => {
-                    let _ = handle.emit("workbank:pet-action", "cycle-mask");
-                }
-                "pet_toggle_tracking" => {
-                    let _ = handle.emit("workbank:pet-action", "toggle-tracking");
-                }
-                "pet_sprint_25" => {
-                    let _ = handle.emit("workbank:pet-action", "start-sprint-25");
-                }
-                "pet_sprint_45" => {
-                    let _ = handle.emit("workbank:pet-action", "start-sprint-45");
-                }
-                "pet_sprint_stop" => {
-                    let _ = handle.emit("workbank:pet-action", "stop-sprint");
-                }
-                "pet_fortune" => {
-                    let _ = handle.emit("workbank:pet-interact", "fortune");
-                }
-                "pet_feed_fish" => {
-                    let _ = handle.emit("workbank:pet-interact", "feed-fish");
-                }
-                "pet_feed_coffee" => {
-                    let _ = handle.emit("workbank:pet-interact", "feed-coffee");
-                }
-                "pet_toggle_edge_hide" => {
-                    let _ = handle.emit("workbank:pet-action", "toggle-edge-hide");
-                }
-                "pet_open_dir" => {
-                    let _ = open_data_dir();
-                }
-                "pet_quit" => quit_app(handle.clone()),
-                _ => {
-                    if let Some(skin) = id.strip_prefix("pet_skin_") {
-                        let _ = handle.emit("workbank:pet-action", format!("set-skin:{skin}"));
-                    } else if let Some(theme) = id.strip_prefix("pet_theme_") {
-                        let _ = handle.emit("workbank:pet-action", format!("set-theme:{theme}"));
-                    } else if let Some(scale) = id.strip_prefix("pet_scale_") {
-                        let _ = handle.emit("workbank:pet-action", format!("set-scale:{scale}"));
-                    } else if let Some(mode) = id.strip_prefix("pet_mini_") {
-                        let _ = handle.emit("workbank:pet-action", format!("set-mini:{mode}"));
-                    }
-                }
-            }
-        })
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 if let WindowEvent::CloseRequested { api, .. } = event {
@@ -1395,13 +1152,17 @@ pub fn run() {
                         .map(|f| f.0.load(Ordering::SeqCst))
                         .unwrap_or(false);
                     if !quitting {
+                        // Destroy main WebView2 renderer completely to reclaim 100% of WebView2 RAM!
                         api.prevent_close();
-                        let _ = window.hide();
+                        let _ = window.destroy();
                     }
                 }
             }
         })
         .invoke_handler(tauri::generate_handler![
+            get_engine_state,
+            update_settings_patch,
+            engine_action,
             get_last_input_sample,
             load_ledger,
             save_ledger,
@@ -1415,52 +1176,58 @@ pub fn run() {
             reset_pet_position,
             set_pet_always_on_top,
             set_main_always_on_top,
-            get_pet_position,
-            position_pet_window,
-            snap_main_near_pet,
-            broadcast_pet_snapshot,
-            trigger_action_from_pet,
             get_auto_launch,
             set_auto_launch,
             import_custom_pet_image,
             get_custom_pet_image,
             clear_custom_pet_image,
-            set_pet_scale,
-            set_pet_expanded,
-            check_pet_edge_dock,
-            set_pet_edge_tucked,
             pick_import_ledger_file,
             save_binary_file,
-            show_pet_context_menu,
             get_default_cc_switch_db_path,
             pick_cc_switch_db_file,
             get_ai_token_snapshot,
             get_ai_token_period_summary,
-            quit_app
+            quit_app,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building WorkEncourager");
+        .expect("error while building WhalePulse tauri application");
 
-    app.run(|_, _| {});
+    app.run(|handle, event| {
+        if let RunEvent::ExitRequested { api, .. } = event {
+            let quitting = handle
+                .try_state::<QuittingFlag>()
+                .map(|f| f.0.load(Ordering::SeqCst))
+                .unwrap_or(false);
+            if !quitting {
+                // Keep daemon + native Win32 pet running with ZERO WebView2 windows open!
+                api.prevent_exit();
+            } else if let Some(state) = handle.try_state::<AppEngineState>() {
+                if let Ok(mut eng) = state.engine.lock() {
+                    eng.flush_if_dirty();
+                }
+                #[cfg(target_os = "windows")]
+                state.pet.shutdown();
+            }
+        }
+    });
 }
 
 #[cfg(test)]
-mod migration_tests {
+mod tests {
     use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn migrates_legacy_ledger_once_without_overwriting_or_deleting_source() {
-        let base = std::env::temp_dir().join(format!(
-            "whalepulse_mig_test_{}",
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let legacy = base.join("legacy");
-        let target = base.join("target");
+    fn legacy_migration_copies_without_overwriting_existing_data() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("whalepulse_mig_{stamp}"));
+        let legacy = base.join("上班鼓励器");
+        let target = base.join("鲸脉").join("data");
         fs::create_dir_all(&legacy).unwrap();
-        fs::write(legacy.join("workbank.json"), r#"{"version":1,"days":{"2026-12-15":{"activeSeconds":100}}}"#).unwrap();
+        fs::write(legacy.join("workbank.json"), r#"{"version":1,"days":{"2026-12-01":{"activeSeconds":3600}}}"#).unwrap();
         fs::write(legacy.join("workbank.json.bak"), r#"{"version":1,"days":{}}"#).unwrap();
         fs::write(legacy.join("custom-character.png"), b"PNGDATA").unwrap();
 
@@ -1469,14 +1236,12 @@ mod migration_tests {
         assert!(target.join("workbank.json").exists());
         assert!(target.join("workbank.json.bak").exists());
         assert!(target.join("custom-character.png").exists());
-        // Legacy source stays untouched
         assert!(legacy.join("workbank.json").exists());
 
-        // Subsequent launch must NEVER overwrite newer data in target
-        fs::write(target.join("workbank.json"), r#"{"version":1,"days":{"2026-12-16":{"activeSeconds":999}}}"#).unwrap();
+        fs::write(target.join("workbank.json"), r#"{"version":1,"days":{"2026-12-15":{"activeSeconds":7200}}}"#).unwrap();
         migrate_legacy_data_between(&legacy, &target);
-        let content = fs::read_to_string(target.join("workbank.json")).unwrap();
-        assert!(content.contains("999"));
+        let current = fs::read_to_string(target.join("workbank.json")).unwrap();
+        assert!(current.contains("2026-12-15"));
 
         let _ = fs::remove_dir_all(&base);
     }

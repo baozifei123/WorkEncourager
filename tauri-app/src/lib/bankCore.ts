@@ -90,6 +90,7 @@ export interface BankSettings {
   usdToCnyRate?: number;
   aiPetReaction?: boolean;
   aiAutoArmor?: boolean;
+  aiRealtimeTail?: boolean;
   aiHeatSensitivity?: AiHeatSensitivity;
 }
 
@@ -276,6 +277,7 @@ export function defaultSettings(): BankSettings {
     usdToCnyRate: 7.2,
     aiPetReaction: true,
     aiAutoArmor: true,
+    aiRealtimeTail: true,
     aiHeatSensitivity: 'standard',
   };
 }
@@ -1299,10 +1301,11 @@ export function bankPetSpriteUrl(
   if (skin === 'custom' && customImage) {
     return customImage;
   }
-  if (skin === 'warm-assistant' || skin === 'armored-whale') {
-    return `${PET_SKINS[skin].basePath}/${safePose}.png`;
+  const safeSkin: PetSkinId = skin && skin in PET_SKINS ? skin : 'default';
+  if (safeSkin !== 'default' && safeSkin !== 'custom') {
+    return `${PET_SKINS[safeSkin].basePath}/${safePose}.webp`;
   }
-  return `/assets/whale-${safePose}.png`;
+  return `/assets/whale-${safePose}.webp`;
 }
 
 export function bankPetAvatarUrl(
@@ -1314,9 +1317,9 @@ export function bankPetAvatarUrl(
   }
   const safe: PetSkinId = skin && skin in PET_SKINS ? skin : 'default';
   if (safe === 'default') {
-    return '/assets/whale-character.png';
+    return '/assets/whale-character.webp';
   }
-  return `${PET_SKINS[safe].basePath}/character.png`;
+  return `${PET_SKINS[safe].basePath}/character.webp`;
 }
 
 export function bankPetScale(settings?: Partial<BankSettings>): 0.8 | 1 | 1.25 {
@@ -1661,6 +1664,7 @@ export interface AiTokenSnapshot {
   hourly: AiHourlyBucket[];
   topApps: AiBreakdownItem[];
   topModels: AiBreakdownItem[];
+  liveDeltaTokens?: number;
 }
 
 export interface AiDailyBucket {
@@ -1693,6 +1697,10 @@ export function bankAiPetReaction(settings?: Partial<BankSettings>): boolean {
 
 export function bankAiAutoArmor(settings?: Partial<BankSettings>): boolean {
   return settings?.aiAutoArmor !== false;
+}
+
+export function bankAiRealtimeTail(settings?: Partial<BankSettings>): boolean {
+  return settings?.aiRealtimeTail !== false;
 }
 
 /**

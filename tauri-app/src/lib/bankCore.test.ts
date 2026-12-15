@@ -347,16 +347,18 @@ describe('bankCore', () => {
 
   describe('skin sprite paths, payday countdown, comp-leave ledger, and ledger merge', () => {
     it('resolves exact sprite & avatar URLs for all skins without wrong whale- prefix', () => {
-      expect(bankPetSpriteUrl('default', 'working')).toBe('/assets/whale-working.png');
-      expect(bankPetSpriteUrl('warm-assistant', 'working')).toBe('/assets/skins/warm-assistant/working.png');
-      expect(bankPetSpriteUrl('armored-whale', 'sprint')).toBe('/assets/skins/armored-whale/sprint.png');
+      expect(bankPetSpriteUrl('default', 'working')).toBe('/assets/whale-working.webp');
+      expect(bankPetSpriteUrl('warm-assistant', 'working')).toBe('/assets/skins/warm-assistant/working.webp');
+      expect(bankPetSpriteUrl('armored-whale', 'sprint')).toBe('/assets/skins/armored-whale/sprint.webp');
+      expect(bankPetSpriteUrl('cyber-whale', 'ai-busy')).toBe('/assets/skins/cyber-whale/ai-busy.webp');
+      expect(bankPetSpriteUrl('mecha-whale', 'ai-overheat')).toBe('/assets/skins/mecha-whale/ai-overheat.webp');
       expect(bankPetSpriteUrl('custom', 'working', 'data:image/png;base64,AAA')).toBe('data:image/png;base64,AAA');
 
-      expect(bankPetAvatarUrl('default')).toBe('/assets/whale-character.png');
-      expect(bankPetAvatarUrl('warm-assistant')).toBe('/assets/skins/warm-assistant/character.png');
-      expect(bankPetAvatarUrl('armored-whale')).toBe('/assets/skins/armored-whale/character.png');
-      expect(bankPetAvatarUrl('cyber-whale')).toBe('/assets/skins/cyber-whale/character.png');
-      expect(bankPetAvatarUrl('mecha-whale')).toBe('/assets/skins/mecha-whale/character.png');
+      expect(bankPetAvatarUrl('default')).toBe('/assets/whale-character.webp');
+      expect(bankPetAvatarUrl('warm-assistant')).toBe('/assets/skins/warm-assistant/character.webp');
+      expect(bankPetAvatarUrl('armored-whale')).toBe('/assets/skins/armored-whale/character.webp');
+      expect(bankPetAvatarUrl('cyber-whale')).toBe('/assets/skins/cyber-whale/character.webp');
+      expect(bankPetAvatarUrl('mecha-whale')).toBe('/assets/skins/mecha-whale/character.webp');
     });
 
     it('computes payday countdown across month boundaries and short months', () => {

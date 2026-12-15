@@ -832,6 +832,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <label className="flex items-center gap-2 cursor-pointer">
               <input
                 type="checkbox"
+                checked={settings.aiRealtimeTail !== false}
+                onChange={e => onUpdateSettings({ aiRealtimeTail: e.target.checked })}
+              />
+              <span>秒级会话增量直读（只读活跃会话末尾字节，仅取数字不存文本）</span>
+            </label>
+
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
                 checked={aiPetReaction}
                 onChange={e => onUpdateSettings({ aiPetReaction: e.target.checked })}
               />

@@ -138,9 +138,9 @@ export function resolveSkinPoseSrc(
   }
   const basePath = PET_SKINS[safeSkin]?.basePath || '/assets';
   if (safeSkin === 'default') {
-    return `${basePath}/whale-${pose}.png`;
+    return `${basePath}/whale-${pose}.webp`;
   }
-  return `${basePath}/${pose}.png`;
+  return `${basePath}/${pose}.webp`;
 }
 
 export function resolveSkinAvatarSrc(
@@ -152,10 +152,10 @@ export function resolveSkinAvatarSrc(
     return { src: customImage, cropTop: false };
   }
   if (safeSkin === 'default') {
-    return { src: '/assets/whale-character.png', cropTop: true };
+    return { src: '/assets/whale-character.webp', cropTop: true };
   }
   const basePath = PET_SKINS[safeSkin]?.basePath || '/assets';
-  return { src: `${basePath}/character.png`, cropTop: true };
+  return { src: `${basePath}/character.webp`, cropTop: true };
 }
 
 export function getProgressBarClass(

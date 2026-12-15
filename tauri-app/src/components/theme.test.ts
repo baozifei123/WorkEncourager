@@ -12,12 +12,12 @@ import {
 
 describe('theme & skin asset resolvers', () => {
   it('resolves built-in and extended skin pose paths without broken whale- prefix', () => {
-    expect(resolveSkinPoseSrc('default', 'working')).toBe('/assets/whale-working.png');
+    expect(resolveSkinPoseSrc('default', 'working')).toBe('/assets/whale-working.webp');
     expect(resolveSkinPoseSrc('warm-assistant', 'working')).toBe(
-      '/assets/skins/warm-assistant/working.png',
+      '/assets/skins/warm-assistant/working.webp',
     );
     expect(resolveSkinPoseSrc('armored-whale', 'sprint')).toBe(
-      '/assets/skins/armored-whale/sprint.png',
+      '/assets/skins/armored-whale/sprint.webp',
     );
     expect(resolveSkinPoseSrc('custom', 'working', 'data:image/png;base64,abc')).toBe(
       'data:image/png;base64,abc',
@@ -26,23 +26,23 @@ describe('theme & skin asset resolvers', () => {
 
   it('resolves HD bust avatar previews with head-crop flag for all built-in skins', () => {
     expect(resolveSkinAvatarSrc('default')).toEqual({
-      src: '/assets/whale-character.png',
+      src: '/assets/whale-character.webp',
       cropTop: true,
     });
     expect(resolveSkinAvatarSrc('warm-assistant')).toEqual({
-      src: '/assets/skins/warm-assistant/character.png',
+      src: '/assets/skins/warm-assistant/character.webp',
       cropTop: true,
     });
     expect(resolveSkinAvatarSrc('armored-whale')).toEqual({
-      src: '/assets/skins/armored-whale/character.png',
+      src: '/assets/skins/armored-whale/character.webp',
       cropTop: true,
     });
     expect(resolveSkinAvatarSrc('cyber-whale')).toEqual({
-      src: '/assets/skins/cyber-whale/character.png',
+      src: '/assets/skins/cyber-whale/character.webp',
       cropTop: true,
     });
     expect(resolveSkinAvatarSrc('mecha-whale')).toEqual({
-      src: '/assets/skins/mecha-whale/character.png',
+      src: '/assets/skins/mecha-whale/character.webp',
       cropTop: true,
     });
   });

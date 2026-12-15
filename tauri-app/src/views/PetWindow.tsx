@@ -965,7 +965,7 @@ export const PetWindow: React.FC = () => {
               isCustomSkin ? 'rounded-2xl' : ''
             } ${morphing && motionEnabled ? 'pet-morph-in' : ''}`}
             onError={e => {
-              (e.currentTarget as HTMLImageElement).src = '/assets/whale-character.png';
+              (e.currentTarget as HTMLImageElement).src = '/assets/whale-character.webp';
             }}
           />
         </div>
