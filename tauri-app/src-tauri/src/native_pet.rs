@@ -243,11 +243,20 @@ impl NativePetHandle {
 /* ── Internal Direct2D Pet Window Implementation ── */
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum OverlayLayout {
+    None,
+    BubbleShort,
+    BubbleTall,
+    Card,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum HitAction {
     ReminderPrimary,
     ReminderSecondary,
     FortuneRedraw,
     FortuneClose,
+    DismissBubble,
     QuickFortune,
     QuickFeed,
     PillLeft,
@@ -430,7 +439,7 @@ struct PetWindowCtx {
     win_w: i32,
     win_h: i32,
     dpi_scale: f32,
-    expanded: bool,
+    overlay_layout: OverlayLayout,
     last_scale: f64,
     last_on_top: bool,
 
@@ -479,6 +488,7 @@ struct PetWindowCtx {
 
     // Local transient interaction state
     local_bubble: Option<(String, Instant)>,
+    dismissed_state_bubble: Option<String>,
     local_pose_override: Option<(String, Instant)>,
     fortune_card: Option<FortuneSlip>,
     particles: Vec<Particle>,
@@ -647,7 +657,7 @@ impl PetWindowCtx {
         let fmt_emoji = make_text_format(&dwrite, 15.0, false, false, true, false, true);
 
         let scale = state.pet_scale.clamp(0.75, 1.35);
-        let (log_w, log_h) = Self::logical_dimensions(scale, false);
+        let (log_w, log_h) = Self::logical_dimensions(scale, OverlayLayout::None);
         let win_w = (log_w * dpi_scale).round() as i32;
         let win_h = (log_h * dpi_scale).round() as i32;
 
@@ -686,7 +696,7 @@ impl PetWindowCtx {
             win_w,
             win_h,
             dpi_scale,
-            expanded: false,
+            overlay_layout: OverlayLayout::None,
             last_scale: scale,
             last_on_top,
             last_frame: Instant::now(),
@@ -721,6 +731,7 @@ impl PetWindowCtx {
             edge_slide_target_x: None,
             edge_slide_cur_x: win_x as f32,
             local_bubble: None,
+            dismissed_state_bubble: None,
             local_pose_override: None,
             fortune_card: None,
             particles: Vec::new(),
@@ -743,19 +754,15 @@ impl PetWindowCtx {
         Ok(ctx)
     }
 
-    fn logical_dimensions(scale: f64, expanded: bool) -> (f32, f32) {
+    fn logical_dimensions(scale: f64, layout: OverlayLayout) -> (f32, f32) {
         let s = scale.clamp(0.75, 1.35) as f32;
-        let w = if expanded {
-            (240.0 * s).max(284.0)
-        } else {
-            (236.0 * s).max(216.0)
-        };
-        let h = if expanded {
-            268.0 * s + 132.0
-        } else {
-            268.0 * s
-        };
-        (w, h)
+        let base_h = 238.0 * s;
+        match layout {
+            OverlayLayout::None => ((236.0 * s).max(216.0), base_h),
+            OverlayLayout::BubbleShort => ((240.0 * s).max(236.0), base_h + 46.0),
+            OverlayLayout::BubbleTall => ((240.0 * s).max(256.0), base_h + 62.0),
+            OverlayLayout::Card => ((240.0 * s).max(284.0), base_h + 122.0),
+        }
     }
 
     fn resolve_initial_pos(
@@ -790,34 +797,51 @@ impl PetWindowCtx {
         (x, y)
     }
 
-    fn should_expand(&self) -> bool {
-        let now = Instant::now();
-        let has_local_bubble = self
-            .local_bubble
-            .as_ref()
-            .map(|(_, until)| *until > now)
-            .unwrap_or(false);
-        self.state.pet_reminder.is_some()
+    fn active_bubble_text(&self, now: Instant) -> Option<String> {
+        if let Some((txt, until)) = &self.local_bubble {
+            if *until > now && !txt.is_empty() {
+                return Some(txt.clone());
+            }
+        }
+        if !self.state.bubble.is_empty()
+            && self.dismissed_state_bubble.as_deref() != Some(self.state.bubble.as_str())
+        {
+            return Some(self.state.bubble.clone());
+        }
+        None
+    }
+
+    fn desired_overlay_layout(&self) -> OverlayLayout {
+        if self.state.pet_reminder.is_some()
             || self.fortune_card.is_some()
-            || self.hovered
-            || has_local_bubble
-            || !self.state.bubble.is_empty()
+            || (self.hovered && !self.dragging)
+        {
+            return OverlayLayout::Card;
+        }
+        if let Some(txt) = self.active_bubble_text(Instant::now()) {
+            return if txt.chars().count() > 16 {
+                OverlayLayout::BubbleTall
+            } else {
+                OverlayLayout::BubbleShort
+            };
+        }
+        OverlayLayout::None
     }
 
     fn sync_window_size_if_needed(&mut self) {
-        let want_expanded = self.should_expand();
+        let want_layout = self.desired_overlay_layout();
         let want_scale = self.state.pet_scale.clamp(0.75, 1.35);
         let dpi = unsafe { GetDpiForWindow(self.hwnd) };
         let new_dpi_scale = if dpi >= 72 { dpi as f32 / 96.0 } else { 1.0 };
 
-        if want_expanded == self.expanded
+        if want_layout == self.overlay_layout
             && (want_scale - self.last_scale).abs() < 0.01
             && (new_dpi_scale - self.dpi_scale).abs() < 0.01
         {
             return;
         }
 
-        let (log_w, log_h) = Self::logical_dimensions(want_scale, want_expanded);
+        let (log_w, log_h) = Self::logical_dimensions(want_scale, want_layout);
         let new_w = (log_w * new_dpi_scale).round() as i32;
         let new_h = (log_h * new_dpi_scale).round() as i32;
 
@@ -840,7 +864,7 @@ impl PetWindowCtx {
         }
         new_y = new_y.clamp(work.top, (work.bottom - new_h).max(work.top));
 
-        self.expanded = want_expanded;
+        self.overlay_layout = want_layout;
         self.last_scale = want_scale;
         self.dpi_scale = new_dpi_scale;
         self.win_x = new_x;
@@ -891,6 +915,9 @@ impl PetWindowCtx {
 
     fn on_state_updated(&mut self) {
         let next = self.shared_state.lock().unwrap().clone();
+        if self.dismissed_state_bubble.as_deref() != Some(next.bubble.as_str()) {
+            self.dismissed_state_bubble = None;
+        }
 
         // Detect milestone / level-up / AI events & spawn joyful particles!
         if next.milestone_seq > self.last_milestone_seq {
@@ -1545,16 +1572,8 @@ impl PetWindowCtx {
                 self.draw_fortune_card(&slip, log_w, overlay_bottom, &palette);
             } else if self.hover_t > 0.08 && !self.dragging {
                 self.draw_hover_summary_card(log_w, overlay_bottom, &palette, self.hover_t);
-            } else {
-                let bubble_txt = self
-                    .local_bubble
-                    .as_ref()
-                    .filter(|(_, u)| *u > now)
-                    .map(|(t, _)| t.clone())
-                    .unwrap_or_else(|| self.state.bubble.clone());
-                if !bubble_txt.is_empty() {
-                    self.draw_speech_bubble(&bubble_txt, log_w, overlay_bottom, &palette);
-                }
+            } else if let Some(bubble_txt) = self.active_bubble_text(now) {
+                self.draw_speech_bubble(&bubble_txt, log_w, overlay_bottom, &palette);
             }
 
             // 7. Floating Particles
@@ -1758,20 +1777,35 @@ impl PetWindowCtx {
             );
         }
 
-        // Right half text: sprint countdown or progress% + AI heat icon
+        // Right half text: sprint countdown, or overtime live EXP, or progress% + AI heat icon
+        let heat_icon = match self.state.ai_heat_level.as_str() {
+            "overheat" => "🔥",
+            "sprint" => "⚡",
+            "warm" => "✦",
+            _ => "",
+        };
         let right_txt = if self.state.sprint_active {
             format!("⏱ {}", self.state.sprint_remaining_text)
+        } else if self.state.overtime {
+            // Compact integer EXP parsed from today_exp_text ("+693.10 EXP" -> "+693 EXP")
+            let exp_int = self
+                .state
+                .today_exp_text
+                .trim_start_matches('+')
+                .split('.')
+                .next()
+                .unwrap_or("0")
+                .trim();
+            if !heat_icon.is_empty() && !self.state.ai_today_text.is_empty() {
+                format!("{heat_icon} +{exp_int} EXP")
+            } else {
+                format!("+{exp_int} EXP")
+            }
         } else if !self.state.ai_today_text.is_empty() {
-            let icon = match self.state.ai_heat_level.as_str() {
-                "overheat" => "🔥",
-                "sprint" => "⚡",
-                "warm" => "✦",
-                _ => "",
-            };
-            if icon.is_empty() {
+            if heat_icon.is_empty() {
                 format!("{}% · {}", self.state.progress, self.state.ai_today_text)
             } else {
-                format!("{icon} {}", self.state.ai_today_text)
+                format!("{heat_icon} {}", self.state.ai_today_text)
             }
         } else {
             format!("{}%", self.state.progress)
@@ -1885,16 +1919,16 @@ impl PetWindowCtx {
     }
 
     unsafe fn draw_speech_bubble(
-        &self,
+        &mut self,
         text: &str,
         log_w: f32,
         bottom_y: f32,
         palette: &ThemePalette,
     ) {
-        let bw = (log_w - 22.0).clamp(160.0, 244.0);
-        let bh = if text.chars().count() > 16 { 50.0 } else { 34.0 };
+        let bw = (log_w - 22.0).clamp(160.0, 240.0);
+        let bh = if text.chars().count() > 16 { 48.0 } else { 32.0 };
         let bx = (log_w - bw) * 0.5;
-        let by = (bottom_y - bh - 6.0).max(6.0);
+        let by = (bottom_y - bh - 4.0).max(4.0);
         let rect = D2D_RECT_F {
             left: bx,
             top: by,
@@ -1903,8 +1937,8 @@ impl PetWindowCtx {
         };
         let rr = D2D1_ROUNDED_RECT {
             rect,
-            radiusX: 12.0,
-            radiusY: 12.0,
+            radiusX: 11.0,
+            radiusY: 11.0,
         };
         if let Ok(br) = self.rt.CreateSolidColorBrush(&palette.card_bg, None) {
             self.rt.FillRoundedRectangle(&rr, &br);
@@ -1915,9 +1949,9 @@ impl PetWindowCtx {
         if let Ok(br) = self.rt.CreateSolidColorBrush(&palette.text_main, None) {
             let txt_rect = D2D_RECT_F {
                 left: bx + 10.0,
-                top: by + 6.0,
+                top: by + 5.0,
                 right: bx + bw - 10.0,
-                bottom: by + bh - 6.0,
+                bottom: by + bh - 5.0,
             };
             let wide: Vec<u16> = text.encode_utf16().collect();
             self.rt.DrawText(
@@ -1929,6 +1963,10 @@ impl PetWindowCtx {
                 windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
             );
         }
+        self.hit_regions.push(HitRegion {
+            rect,
+            action: HitAction::DismissBubble,
+        });
     }
 
     unsafe fn draw_hover_summary_card(
@@ -2331,6 +2369,15 @@ impl PetWindowCtx {
             }
             HitAction::FortuneClose => {
                 self.fortune_card = None;
+                self.sync_window_size_if_needed();
+                self.render_and_present();
+                self.update_timer_pacing();
+            }
+            HitAction::DismissBubble => {
+                self.local_bubble = None;
+                if !self.state.bubble.is_empty() {
+                    self.dismissed_state_bubble = Some(self.state.bubble.clone());
+                }
                 self.sync_window_size_if_needed();
                 self.render_and_present();
                 self.update_timer_pacing();

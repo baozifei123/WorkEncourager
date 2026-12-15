@@ -1421,11 +1421,13 @@ impl WorkBankEngine {
         let init_level = bank_career_profile(&bank.days, style).level;
 
         let (today_key, _, _, _) = local_date_and_midnight();
-        let init_earned = bank
-            .days
-            .get(&today_key)
-            .map(bank_day_amount)
-            .unwrap_or(0.0);
+        let init_day = bank.days.get(&today_key);
+        let init_earned = init_day.map(bank_day_amount).unwrap_or(0.0);
+        let init_reached_full_day = if bank_progress_percent(init_day) >= 100.0 {
+            today_key.clone()
+        } else {
+            String::new()
+        };
         let (init_unlocked, _, _) = bank_goal_progress(init_earned, &bank.settings.custom_goals);
 
         let mut engine = Self {
@@ -1472,7 +1474,7 @@ impl WorkBankEngine {
             milestone_seq: 0,
             seen_level: Some(init_level),
             level_up_event: None,
-            reached_full_day: String::new(),
+            reached_full_day: init_reached_full_day,
             status_notice: if from_backup {
                 "主账本已从 .bak 备份安全恢复".into()
             } else {
@@ -1784,12 +1786,16 @@ impl WorkBankEngine {
                 }
             }
 
-            // Full day milestone
+            // Full day milestone (one-time 5.5s transient celebration bubble)
             let pct = bank_progress_percent(Some(&next_day));
             if pct >= 100.0 && self.reached_full_day != today_key {
                 self.reached_full_day = today_key.clone();
                 self.milestone_seq += 1;
                 self.bar_sparkle_seq += 1;
+                self.celebrate_bubble = (
+                    "今日计划工时已满，进入加班成长模式！".into(),
+                    now_ms + 5500,
+                );
             }
 
             // Goal milestone celebration
@@ -2372,18 +2378,10 @@ impl WorkBankEngine {
             allow_ai_pose,
         );
 
+        // Pure transient event bubble only (never blocks desktop space permanently;
+        // steady status lives in the bottom mini pill & hover summary card).
         let bubble = if self.celebrate_bubble.1 > now_ms && !self.celebrate_bubble.0.is_empty() {
             self.celebrate_bubble.0.clone()
-        } else if self.is_locked && lock_mode != "off" {
-            "已锁屏，计时暂停中".into()
-        } else if sprint_active {
-            format!("专注冲刺中 · 剩余 {sprint_remaining_text}")
-        } else if overtime_mode {
-            format!("加班成长中 · 今日 +{today_exp:.2} EXP")
-        } else if is_payday {
-            "今天发薪日，辛苦付出都有回报！".into()
-        } else if pct >= 100.0 {
-            "今日计划工时已满，太棒了！".into()
         } else {
             String::new()
         };
