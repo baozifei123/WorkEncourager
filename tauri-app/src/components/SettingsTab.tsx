@@ -420,6 +420,31 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </label>
         </div>
 
+        <label className="block space-y-1">
+          <div className="flex items-center justify-between">
+            <span className={themeClasses.sub}>桌宠姿态模式（与右键菜单双向同步）</span>
+            <span className={`text-[10px] ${themeClasses.muted}`}>
+              {!settings.petPoseMode || settings.petPoseMode === 'auto' ? '随时间与状态自动切换' : '已锁定单态'}
+            </span>
+          </div>
+          <select
+            value={settings.petPoseMode || 'auto'}
+            onChange={e => onUpdateSettings({ petPoseMode: e.target.value })}
+            className={`w-full px-2.5 py-1.5 rounded-lg border ${themeClasses.input}`}
+          >
+            <option value="auto">自动拟真（按时段与活跃状态切换 · 推荐）</option>
+            <option value="working">锁定：专注办公</option>
+            <option value="chill">锁定：轻松敲代码</option>
+            <option value="coffee">锁定：喝咖啡摸鱼</option>
+            <option value="night">锁定：深夜台灯</option>
+            <option value="nap">锁定：趴桌打盹</option>
+            <option value="snack">锁定：干饭吃零食</option>
+            <option value="character">锁定：经典站姿</option>
+            <option value="celebrate">锁定：开心庆祝</option>
+            <option value="fight">锁定：元气冲刺</option>
+          </select>
+        </label>
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-x-4 gap-y-2">
             <label className="flex items-center gap-1.5 cursor-pointer">

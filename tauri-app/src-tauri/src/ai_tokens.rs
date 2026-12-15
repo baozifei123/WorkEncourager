@@ -1170,7 +1170,8 @@ fn query_logs_breakdown(
     Ok(out)
 }
 
-/// Stateless convenience wrapper (also kept for backwards compatibility & unit tests).
+/// Stateless convenience wrapper kept for unit tests.
+#[cfg(test)]
 pub fn load_ai_token_snapshot(
     custom_path: Option<String>,
     today_start_sec: Option<i64>,

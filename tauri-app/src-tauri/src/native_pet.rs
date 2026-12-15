@@ -55,10 +55,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TranslateMessage, UpdateLayeredWindow, CS_DBLCLKS, GWLP_USERDATA, HWND_NOTOPMOST, HWND_TOPMOST,
     IDC_ARROW, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MSG, SWP_NOACTIVATE,
     SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA,
-    WM_APP, WM_CLOSE, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_POWERBROADCAST, WM_QUERYENDSESSION,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
+
+const PBT_APMRESUMESUSPEND: usize = 0x0007;
+const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 
 const WM_APP_STATE_UPDATED: u32 = WM_APP + 1;
 const WM_APP_RESET_POS: u32 = WM_APP + 2;
@@ -925,6 +929,107 @@ impl PetWindowCtx {
         self.dib = DibSurface::new(new_w, new_h);
     }
 
+    /// Rebuilds the layered DIB surface and re-anchors cleanly when moving across mixed-DPI monitors
+    /// or when the user changes Windows display scaling live.
+    fn handle_dpi_changed(&mut self, new_dpi: u32, suggested: Option<RECT>) {
+        let new_dpi_scale = if new_dpi >= 72 {
+            new_dpi as f32 / 96.0
+        } else {
+            1.0
+        };
+        let (log_w, log_h) = Self::logical_dimensions(self.last_scale, self.overlay_layout);
+        let new_w = (log_w * new_dpi_scale).round() as i32;
+        let new_h = (log_h * new_dpi_scale).round() as i32;
+
+        let (mut new_x, mut new_y) = if let Some(s) = suggested {
+            let s_cx = (s.left + s.right) / 2;
+            (s_cx - new_w / 2, s.bottom - new_h)
+        } else {
+            let anchor_cx = self.win_x + self.win_w / 2;
+            let anchor_bottom = self.win_y + self.win_h;
+            (anchor_cx - new_w / 2, anchor_bottom - new_h)
+        };
+
+        let probe = RECT {
+            left: new_x,
+            top: new_y,
+            right: new_x + new_w,
+            bottom: new_y + new_h,
+        };
+        let work = monitor_work_area_for_rect(&probe).unwrap_or_else(primary_work_area);
+        if !self.edge_tucked {
+            new_x = new_x.clamp(work.left, (work.right - new_w).max(work.left));
+        }
+        new_y = new_y.clamp(work.top, (work.bottom - new_h).max(work.top));
+
+        self.dpi_scale = new_dpi_scale;
+        self.win_x = new_x;
+        self.win_y = new_y;
+        self.win_w = new_w;
+        self.win_h = new_h;
+        self.edge_slide_cur_x = new_x as f32;
+        self.edge_slide_target_x = None;
+        self.dib = DibSurface::new(new_w, new_h);
+        self.render_and_present();
+    }
+
+    /// Self-heals pet bounds and DPI whenever monitors are plugged/unplugged or resolution changes.
+    fn handle_display_change(&mut self) {
+        let dpi = unsafe { GetDpiForWindow(self.hwnd) };
+        let new_dpi_scale = if dpi >= 72 { dpi as f32 / 96.0 } else { 1.0 };
+        if (new_dpi_scale - self.dpi_scale).abs() >= 0.01 {
+            let (log_w, log_h) = Self::logical_dimensions(self.last_scale, self.overlay_layout);
+            self.dpi_scale = new_dpi_scale;
+            self.win_w = (log_w * new_dpi_scale).round() as i32;
+            self.win_h = (log_h * new_dpi_scale).round() as i32;
+            self.dib = DibSurface::new(self.win_w, self.win_h);
+        }
+
+        let cur_rect = RECT {
+            left: self.win_x,
+            top: self.win_y,
+            right: self.win_x + self.win_w,
+            bottom: self.win_y + self.win_h,
+        };
+        let work = monitor_work_area_for_rect(&cur_rect).unwrap_or_else(primary_work_area);
+        let clamped_x = self
+            .win_x
+            .clamp(work.left, (work.right - self.win_w).max(work.left));
+        let clamped_y = self
+            .win_y
+            .clamp(work.top, (work.bottom - self.win_h).max(work.top));
+        let moved = clamped_x != self.win_x || clamped_y != self.win_y;
+
+        if moved || self.edge_tucked {
+            self.edge_tucked = false;
+            self.edge_side = None;
+            self.win_x = clamped_x;
+            self.win_y = clamped_y;
+            self.edge_slide_cur_x = clamped_x as f32;
+            self.edge_slide_target_x = None;
+        }
+        self.apply_topmost();
+        self.render_and_present();
+        if moved && self.win_x > -16_000 && self.win_y > -16_000 {
+            (self.callback)(PetEvent::EngineAction(format!(
+                "pet-moved:{},{}",
+                self.win_x, self.win_y
+            )));
+        }
+    }
+
+    /// Resets animation clocks & spring velocities on Windows sleep/hibernate resume to prevent dt spikes.
+    fn handle_power_resume(&mut self) {
+        self.last_frame = Instant::now();
+        self.tilt_deg = 0.0;
+        self.tilt_vel = 0.0;
+        self.squash = 0.0;
+        self.squash_vel = 0.0;
+        self.edge_slide_target_x = None;
+        self.handle_display_change();
+        self.update_timer_pacing();
+    }
+
     fn apply_topmost(&mut self) {
         let insert_after = if self.state.on_top {
             HWND_TOPMOST
@@ -1124,9 +1229,9 @@ impl PetWindowCtx {
             image::load_from_memory(builtin_sprite_webp(skin, pose)).ok()?
         };
 
-        // Downscale sprite once on decode to ~240x320 max so per-frame CPU blitting is 4x faster & 4x less RAM
-        let decoded = if decoded.width() > 240 || decoded.height() > 320 {
-            decoded.resize(240, 320, image::imageops::FilterType::Triangle)
+        // Built-in sprites are pre-sized at 270x360; cap custom user images to 270x360 for fast CPU blitting & low RAM
+        let decoded = if decoded.width() > 270 || decoded.height() > 360 {
+            decoded.resize(270, 360, image::imageops::FilterType::Triangle)
         } else {
             decoded
         };
@@ -3401,6 +3506,26 @@ unsafe extern "system" fn pet_wnd_proc(
         WM_RBUTTONUP => {
             ctx.show_context_menu();
             LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            let new_dpi = (wparam.0 & 0xFFFF) as u32;
+            let suggested = if lparam.0 != 0 {
+                Some(*(lparam.0 as *const RECT))
+            } else {
+                None
+            };
+            ctx.handle_dpi_changed(new_dpi, suggested);
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE => {
+            ctx.handle_display_change();
+            LRESULT(0)
+        }
+        WM_POWERBROADCAST => {
+            if matches!(wparam.0, PBT_APMRESUMESUSPEND | PBT_APMRESUMEAUTOMATIC) {
+                ctx.handle_power_resume();
+            }
+            LRESULT(1)
         }
         WM_QUERYENDSESSION | WM_ENDSESSION => {
             (ctx.callback)(PetEvent::FlushBeforeShutdown);

@@ -1,6 +1,6 @@
 [package]
 name = "work-encourager"
-version = "3.3.1"
+version = "3.4.0"
 description = "鲸脉 · WhalePulse — 本地离线工时银行与 AI 算力桌宠"
 authors = ["WorkEncourager"]
 edition = "2021"
@@ -44,3 +44,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true

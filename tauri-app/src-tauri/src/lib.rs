@@ -5,18 +5,17 @@ mod native_pet;
 #[cfg(target_os = "windows")]
 mod pet_assets;
 
-use ai_tokens::{AiPeriodSummary, AiTokenSnapshot};
+use ai_tokens::AiPeriodSummary;
 use engine::{EngineFrontendState, WorkBankEngine};
 #[cfg(target_os = "windows")]
 use native_pet::{NativePetHandle, PetEvent};
-use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
@@ -33,20 +32,15 @@ struct AppEngineState {
     pet: NativePetHandle,
 }
 
-#[derive(Serialize)]
-pub struct InputSample {
-    pub now_ms: u64,
-    pub idle_ms: u64,
-    pub last_input_ms: u64,
-    pub is_locked: bool,
+struct InputSample {
+    idle_ms: u64,
+    is_locked: bool,
 }
 
-#[derive(Serialize)]
-pub struct LedgerReadResult {
-    pub path: String,
-    pub content: Option<String>,
-    pub from_backup: bool,
-    pub error: Option<String>,
+struct LedgerReadResult {
+    content: Option<String>,
+    from_backup: bool,
+    error: Option<String>,
 }
 
 #[cfg(target_os = "windows")]
@@ -161,11 +155,6 @@ fn is_workstation_locked() -> bool {
 }
 
 fn sample_os_input() -> InputSample {
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0);
-
     #[cfg(target_os = "windows")]
     let idle_ms: u64 = unsafe {
         use windows_sys::Win32::System::SystemInformation::GetTickCount;
@@ -187,12 +176,7 @@ fn sample_os_input() -> InputSample {
 
     let is_locked = is_workstation_locked();
 
-    InputSample {
-        now_ms,
-        idle_ms,
-        last_input_ms: now_ms.saturating_sub(idle_ms),
-        is_locked,
-    }
+    InputSample { idle_ms, is_locked }
 }
 
 fn resolve_data_dir() -> PathBuf {
@@ -302,13 +286,15 @@ fn read_json_file(path: &Path) -> Result<String, String> {
 
 fn read_initial_ledger() -> LedgerReadResult {
     ensure_migrated_from_legacy();
-    let dir = resolve_data_dir();
+    read_ledger_in_dir(&resolve_data_dir())
+}
+
+fn read_ledger_in_dir(dir: &Path) -> LedgerReadResult {
     let main_path = dir.join("workbank.json");
     let bak_path = dir.join("workbank.json.bak");
 
     if !main_path.exists() && !bak_path.exists() {
         return LedgerReadResult {
-            path: main_path.to_string_lossy().to_string(),
             content: None,
             from_backup: false,
             error: None,
@@ -319,7 +305,6 @@ fn read_initial_ledger() -> LedgerReadResult {
         match read_json_file(&main_path) {
             Ok(content) => {
                 return LedgerReadResult {
-                    path: main_path.to_string_lossy().to_string(),
                     content: Some(content),
                     from_backup: false,
                     error: None,
@@ -329,7 +314,6 @@ fn read_initial_ledger() -> LedgerReadResult {
                 if bak_path.exists() {
                     if let Ok(content) = read_json_file(&bak_path) {
                         return LedgerReadResult {
-                            path: main_path.to_string_lossy().to_string(),
                             content: Some(content),
                             from_backup: true,
                             error: None,
@@ -337,7 +321,6 @@ fn read_initial_ledger() -> LedgerReadResult {
                     }
                 }
                 return LedgerReadResult {
-                    path: main_path.to_string_lossy().to_string(),
                     content: None,
                     from_backup: false,
                     error: Some(format!(
@@ -350,13 +333,11 @@ fn read_initial_ledger() -> LedgerReadResult {
 
     match read_json_file(&bak_path) {
         Ok(content) => LedgerReadResult {
-            path: main_path.to_string_lossy().to_string(),
             content: Some(content),
             from_backup: true,
             error: None,
         },
         Err(err) => LedgerReadResult {
-            path: main_path.to_string_lossy().to_string(),
             content: None,
             from_backup: false,
             error: Some(format!("备份账本不可读：{err}")),
@@ -555,27 +536,6 @@ fn engine_action(
 }
 
 #[tauri::command]
-fn get_last_input_sample() -> InputSample {
-    sample_os_input()
-}
-
-#[tauri::command]
-fn load_ledger() -> LedgerReadResult {
-    read_initial_ledger()
-}
-
-#[tauri::command]
-fn save_ledger(content: String) -> Result<String, String> {
-    let path = engine::save_ledger_atomic(&resolve_data_dir(), &content)?;
-    Ok(path.to_string_lossy().to_string())
-}
-
-#[tauri::command]
-fn get_data_dir() -> String {
-    resolve_data_dir().to_string_lossy().to_string()
-}
-
-#[tauri::command]
 fn open_data_dir() -> Result<(), String> {
     let dir = resolve_data_dir();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -617,18 +577,12 @@ fn export_text_file(
     }
 }
 
-#[tauri::command]
 fn toggle_main_window(app: AppHandle) {
     if app.get_webview_window("main").is_some() {
         destroy_main_window(&app);
     } else {
         open_or_focus_main_window(&app);
     }
-}
-
-#[tauri::command]
-fn show_main_window(app: AppHandle) {
-    open_or_focus_main_window(&app);
 }
 
 #[tauri::command]
@@ -658,23 +612,6 @@ fn reset_pet_position(app: AppHandle) {
         state.pet.reset_position();
     }
     sync_views(&app);
-}
-
-#[tauri::command]
-fn set_pet_always_on_top(app: AppHandle, on_top: bool) {
-    if let Some(state) = app.try_state::<AppEngineState>() {
-        if let Ok(mut eng) = state.engine.lock() {
-            eng.bank.settings.pet_on_top = on_top;
-        }
-    }
-    sync_views(&app);
-}
-
-#[tauri::command]
-fn set_main_always_on_top(app: AppHandle, on_top: bool) {
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_always_on_top(on_top);
-    }
 }
 
 #[tauri::command]
@@ -923,19 +860,6 @@ fn pick_cc_switch_db_file(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-async fn get_ai_token_snapshot(
-    db_path: Option<String>,
-    today_start_sec: Option<i64>,
-    now_sec: Option<i64>,
-) -> AiTokenSnapshot {
-    tauri::async_runtime::spawn_blocking(move || {
-        ai_tokens::load_ai_token_snapshot(db_path, today_start_sec, now_sec)
-    })
-    .await
-    .unwrap_or_default()
-}
-
-#[tauri::command]
 async fn get_ai_token_period_summary(
     db_path: Option<String>,
     start_date: String,
@@ -950,7 +874,6 @@ async fn get_ai_token_period_summary(
     .unwrap_or_default()
 }
 
-#[tauri::command]
 fn quit_app(app: AppHandle) {
     if let Some(flag) = app.try_state::<QuittingFlag>() {
         flag.0.store(true, Ordering::SeqCst);
@@ -1163,19 +1086,11 @@ pub fn run() {
             get_engine_state,
             update_settings_patch,
             engine_action,
-            get_last_input_sample,
-            load_ledger,
-            save_ledger,
-            get_data_dir,
             open_data_dir,
             export_text_file,
-            toggle_main_window,
-            show_main_window,
             hide_main_window,
             set_pet_visible,
             reset_pet_position,
-            set_pet_always_on_top,
-            set_main_always_on_top,
             get_auto_launch,
             set_auto_launch,
             import_custom_pet_image,
@@ -1185,9 +1100,7 @@ pub fn run() {
             save_binary_file,
             get_default_cc_switch_db_path,
             pick_cc_switch_db_file,
-            get_ai_token_snapshot,
             get_ai_token_period_summary,
-            quit_app,
         ])
         .build(tauri::generate_context!())
         .expect("error while building WhalePulse tauri application");
@@ -1242,6 +1155,35 @@ mod tests {
         migrate_legacy_data_between(&legacy, &target);
         let current = fs::read_to_string(target.join("workbank.json")).unwrap();
         assert!(current.contains("2026-12-15"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn corrupted_main_ledger_falls_back_to_bak_and_protects_when_both_corrupt() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("whalepulse_bak_recovery_{stamp}"));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        let valid_bak = r#"{"version":1,"settings":{"salary":18000},"days":{}}"#;
+        fs::write(base.join("workbank.json"), "{corrupted-truncated-json").unwrap();
+        fs::write(base.join("workbank.json.bak"), valid_bak).unwrap();
+
+        let res = read_ledger_in_dir(&base);
+        assert!(res.from_backup);
+        assert!(res.error.is_none());
+        assert_eq!(res.content.as_deref(), Some(valid_bak));
+
+        // When both main and .bak are corrupted, refuse to overwrite and surface fatal protection error
+        fs::write(base.join("workbank.json.bak"), "{also-corrupt").unwrap();
+        let err_res = read_ledger_in_dir(&base);
+        assert!(!err_res.from_backup);
+        assert!(err_res.content.is_none());
+        assert!(err_res.error.is_some());
 
         let _ = fs::remove_dir_all(&base);
     }

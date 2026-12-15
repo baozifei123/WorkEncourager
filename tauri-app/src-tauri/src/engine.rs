@@ -243,6 +243,8 @@ pub struct BankSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pet_pose_mode: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub onboarding_dismissed: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub payday_day: Option<u32>,
     #[serde(default = "default_true")]
     pub ai_token_enabled: bool,
@@ -347,6 +349,7 @@ impl Default for BankSettings {
             pet_scale: None,
             pet_edge_hide: None,
             pet_pose_mode: None,
+            onboarding_dismissed: None,
             payday_day: None,
             ai_token_enabled: true,
             cc_switch_db_path: String::new(),
@@ -1646,11 +1649,36 @@ impl WorkBankEngine {
 
     /// 1-second authoritative daemon tick driven by Rust thread (zero WebView2 required!).
     pub fn tick_1s(&mut self, idle_ms: u64, sample_locked: bool) {
+        let now_ms = now_epoch_ms();
+        let (today_key, _, now_hour, now_min) = local_date_and_midnight();
+        self.tick_at(idle_ms, sample_locked, now_ms, &today_key, now_hour, now_min);
+    }
+
+    /// Deterministic sampling step used by both live background polling and unit tests.
+    /// Protects against sleep/hibernate or system clock jumps (>15s forward or backward) by
+    /// treating that resume tick as 0s so phantom work time is never accrued.
+    pub fn tick_at(
+        &mut self,
+        idle_ms: u64,
+        sample_locked: bool,
+        now_ms: u64,
+        today_key: &str,
+        now_hour: u32,
+        now_min: u32,
+    ) {
         if self.fatal_error.is_some() {
             return;
         }
-        let now_ms = now_epoch_ms();
-        let dt_sec = ((now_ms.saturating_sub(self.last_tick_ms)) as f64 / 1000.0).clamp(0.0, 3.0);
+        let dt_sec = if now_ms < self.last_tick_ms {
+            0.0
+        } else {
+            let elapsed_ms = now_ms - self.last_tick_ms;
+            if elapsed_ms > 15_000 {
+                0.0
+            } else {
+                (elapsed_ms as f64 / 1000.0).clamp(0.0, 3.0)
+            }
+        };
         self.last_tick_ms = now_ms;
 
         // Clear expired goal celebration / AI preview
@@ -1724,7 +1752,7 @@ impl WorkBankEngine {
         }
         self.is_active = active_now;
 
-        let (today_key, _, now_hour, now_min) = local_date_and_midnight();
+        let today_key = today_key.to_string();
 
         if active_now && dt_sec > 0.0 {
             let next_day = if let Some(existing) = self.bank.days.get(&today_key).cloned() {
@@ -1923,7 +1951,9 @@ impl WorkBankEngine {
             .map_err(|e| format!("序列化设置失败: {e}"))?;
         if let (Some(dst), Some(src)) = (settings_val.as_object_mut(), patch.as_object()) {
             for (k, v) in src {
-                if v.is_null() && matches!(k.as_str(), "petX" | "petY" | "paydayDay") {
+                if (v.is_null() && matches!(k.as_str(), "petX" | "petY" | "paydayDay" | "petPoseMode"))
+                    || (k.as_str() == "petPoseMode" && v.as_str() == Some("auto"))
+                {
                     dst.remove(k);
                 } else {
                     dst.insert(k.clone(), v.clone());
@@ -2773,6 +2803,138 @@ mod tests {
         assert!(main_txt.contains("\"version\":2"));
         assert!(bak_txt.contains("\"version\":1"));
         assert!(!dir.join("workbank.json.tmp").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn make_test_engine(dir: &Path, initial_json: Option<&str>) -> WorkBankEngine {
+        let _ = fs::remove_dir_all(dir);
+        fs::create_dir_all(dir).unwrap();
+        let mut eng = WorkBankEngine::init(
+            dir.to_path_buf(),
+            initial_json.map(|s| s.to_string()),
+            false,
+            None,
+            false,
+        );
+        eng.bank.settings.ai_token_enabled = false;
+        eng.tracking = true;
+        eng
+    }
+
+    #[test]
+    fn midnight_rollover_preserves_yesterday_snapshot_and_creates_new_day() {
+        let dir = std::env::temp_dir().join(format!("whalepulse_midnight_{}", now_epoch_ms()));
+        let mut eng = make_test_engine(&dir, None);
+        eng.bank.settings.salary = 17_400.0;
+        eng.bank.settings.month_hours = 174.0; // 100/h
+        eng.bank.settings.day_hours = 8.0;
+        eng.last_tick_ms = 1_000_000;
+
+        // Tick on 2026-12-15 at 23:59
+        eng.tick_at(0, false, 1_001_000, "2026-12-15", 23, 59);
+        eng.tick_at(0, false, 1_002_000, "2026-12-15", 23, 59);
+        let yday = eng.bank.days.get("2026-12-15").unwrap().clone();
+        assert!((yday.active_seconds - 2.0).abs() < 1e-6);
+        assert!((yday.hourly_rate - 100.0).abs() < 1e-6);
+
+        // Salary raised before midnight rollover; yesterday snapshot MUST stay immutable!
+        eng.bank.settings.salary = 34_800.0; // 200/h
+
+        // Cross midnight into 2026-12-16 00:00
+        eng.tick_at(0, false, 1_003_000, "2026-12-16", 0, 0);
+        let yday_after = eng.bank.days.get("2026-12-15").unwrap();
+        let today = eng.bank.days.get("2026-12-16").unwrap();
+        assert!((yday_after.active_seconds - 2.0).abs() < 1e-6);
+        assert!((yday_after.hourly_rate - 100.0).abs() < 1e-6);
+        assert!((today.active_seconds - 1.0).abs() < 1e-6);
+        assert!((today.hourly_rate - 200.0).abs() < 1e-6);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sleep_jump_and_clock_rollback_never_accrue_phantom_seconds() {
+        let dir = std::env::temp_dir().join(format!("whalepulse_sleep_{}", now_epoch_ms()));
+        let mut eng = make_test_engine(&dir, None);
+        eng.last_tick_ms = 2_000_000;
+
+        // Normal 1s tick accrues 1.0s
+        eng.tick_at(0, false, 2_001_000, "2026-12-16", 10, 0);
+        assert!((eng.bank.days["2026-12-16"].active_seconds - 1.0).abs() < 1e-6);
+
+        // 3-hour sleep/hibernate jump (+10,800,000 ms) must accrue 0.0s!
+        eng.tick_at(0, false, 2_001_000 + 10_800_000, "2026-12-16", 13, 0);
+        assert!((eng.bank.days["2026-12-16"].active_seconds - 1.0).abs() < 1e-6);
+
+        // System clock rollback (-60s) must accrue 0.0s!
+        eng.tick_at(0, false, 2_001_000 + 10_740_000, "2026-12-16", 12, 59);
+        assert!((eng.bank.days["2026-12-16"].active_seconds - 1.0).abs() < 1e-6);
+
+        // Next normal 2s tick resumes cleanly
+        eng.tick_at(0, false, 2_001_000 + 10_742_000, "2026-12-16", 12, 59);
+        assert!((eng.bank.days["2026-12-16"].active_seconds - 3.0).abs() < 1e-6);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn days_mode_auto_paid_days_never_retroactively_rewrites_history() {
+        let dir = std::env::temp_dir().join(format!("whalepulse_days_hist_{}", now_epoch_ms()));
+        let hist_json = r#"{
+            "version": 1,
+            "settings": { "salary": 15000, "calculationMode": "days", "dayHours": 8, "monthHours": 174 },
+            "days": {
+                "2026-11-10": { "activeSeconds": 28800, "calculationMode": "days", "dayHours": 8, "hourlyRate": 85.227272727, "paidDays": 22, "dailyAmount": 681.818181818 }
+            }
+        }"#;
+        let mut eng = make_test_engine(&dir, Some(hist_json));
+        eng.update_settings_patch(serde_json::json!({
+            "salary": 23000,
+            "calculationMode": "days",
+            "paidDaysByMonth": {}
+        }))
+        .unwrap();
+
+        // Historical Nov 10 snapshot remains untouched!
+        let nov = eng.bank.days.get("2026-11-10").unwrap();
+        assert_eq!(nov.paid_days, Some(22.0));
+        assert!((nov.daily_amount.unwrap() - 681.818181818).abs() < 1e-6);
+
+        // New day in Dec 2026 auto-derives 23 calendar weekdays (23000 / 23 = 1000/day)
+        eng.last_tick_ms = 5_000_000;
+        eng.tick_at(0, false, 5_001_000, "2026-12-16", 9, 30);
+        let dec = eng.bank.days.get("2026-12-16").unwrap();
+        assert_eq!(dec.paid_days, Some(23.0));
+        assert!((dec.daily_amount.unwrap() - 1000.0).abs() < 1e-6);
+        assert!((dec.hourly_rate - 125.0).abs() < 1e-6);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manual_notes_remain_isolated_from_active_seconds_and_amount() {
+        let dir = std::env::temp_dir().join(format!("whalepulse_manual_{}", now_epoch_ms()));
+        let mut eng = make_test_engine(&dir, None);
+        eng.bank.settings.salary = 17_400.0;
+        eng.bank.settings.month_hours = 174.0; // 100/h
+        eng.bank.settings.day_hours = 8.0;
+
+        eng.apply_action(
+            "add-manual-note",
+            Some(serde_json::json!({ "date": "2026-12-16", "minutes": 90, "note": "现场盘点" })),
+        )
+        .unwrap();
+
+        let rec = eng.bank.days.get("2026-12-16").unwrap();
+        assert_eq!(rec.active_seconds, 0.0);
+        assert_eq!(bank_day_amount(rec), 0.0);
+        assert_eq!(bank_overtime(rec), 0.0);
+        assert_eq!(rec.manual_only, Some(true));
+        let entries = rec.manual_entries.as_ref().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].minutes, 90.0);
+        assert_eq!(entries[0].note, "现场盘点");
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

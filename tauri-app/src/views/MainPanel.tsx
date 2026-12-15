@@ -173,6 +173,7 @@ export const MainPanel: React.FC = () => {
   const [goalsExpanded, setGoalsExpanded] = useState<boolean>(false);
   const [noteComposerOpen, setNoteComposerOpen] = useState<boolean>(false);
   const [aiFuelExpanded, setAiFuelExpanded] = useState<boolean>(false);
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(false);
 
   // Manual note input
   const [noteMinutes, setNoteMinutes] = useState<string>('30');
@@ -230,10 +231,20 @@ export const MainPanel: React.FC = () => {
         lastNoticeSeqRef.current = s.statusNoticeSeq;
         lastSparkleSeqRef.current = s.barSparkleSeq;
         lastReceiptSeqRef.current = s.openReceiptSeq;
+        if (
+          !s.bank.settings.onboardingDismissed &&
+          Object.keys(s.bank.days || {}).length === 0 &&
+          s.bank.settings.salary === 15000
+        ) {
+          setOnboardingOpen(true);
+        }
         if (s.fromBackup && s.statusNotice) {
           showToast(s.statusNotice);
         }
         return;
+      }
+      if (s.bank.settings.onboardingDismissed) {
+        setOnboardingOpen(false);
       }
 
       if (s.statusNoticeSeq > lastNoticeSeqRef.current) {
@@ -782,6 +793,159 @@ export const MainPanel: React.FC = () => {
         <main ref={mainScrollRef} className="relative z-10 flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
           {tab === 'today' && (
             <>
+              {onboardingOpen && !bank.settings.onboardingDismissed && (
+                  <section className={`rounded-2xl border p-3.5 space-y-2.5 text-xs ${themeClasses.card}`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className={`font-ledger-mono text-[9px] tracking-[0.14em] uppercase ${themeClasses.accentText}`}>
+                          QUICK SETUP · 15S ONBOARDING
+                        </div>
+                        <h3 className="font-semibold text-[13px] mt-0.5">欢迎使用鲸脉！3 步完成初始配置</h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOnboardingOpen(false);
+                          updateSettings({ onboardingDismissed: true });
+                          showToast('已跳过引导，随时可在「设置」页调整');
+                        }}
+                        className={`text-[10px] px-2 py-0.5 rounded-md cursor-pointer shrink-0 transition ${themeClasses.btn}`}
+                      >
+                        跳过
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-1">
+                        <span className={`text-[10px] ${themeClasses.sub}`}>① 税后参考月薪（元）</span>
+                        <input
+                          type="number"
+                          min={100}
+                          step={500}
+                          defaultValue={bank.settings.salary}
+                          onBlur={e => {
+                            const val = Math.max(100, Number(e.target.value) || 15000);
+                            updateSettings({ salary: val });
+                          }}
+                          className={`w-full px-2 py-1 rounded-lg border font-ledger-mono text-xs ${themeClasses.input}`}
+                        />
+                      </label>
+                      <label className="space-y-1">
+                        <span className={`text-[10px] ${themeClasses.sub}`}>核算方式</span>
+                        <select
+                          value={bank.settings.calculationMode}
+                          onChange={e =>
+                            updateSettings({
+                              calculationMode: e.target.value as 'hours' | 'days',
+                            })
+                          }
+                          className={`w-full px-2 py-1 rounded-lg border text-xs ${themeClasses.input}`}
+                        >
+                          <option value="hours">按月工时（默认 174h）</option>
+                          <option value="days">按日历计薪日（自动推算）</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className={`text-[10px] block ${themeClasses.sub}`}>② 桌宠皮肤与主题</span>
+                      <div className="flex flex-wrap gap-1">
+                        {(
+                          [
+                            ['default', '默认小鲸'],
+                            ['warm-assistant', '暖色'],
+                            ['armored-whale', '紫翼'],
+                            ['cyber-whale', '星核'],
+                            ['mecha-whale', '重装'],
+                          ] as const
+                        ).map(([sId, label]) => (
+                          <button
+                            key={sId}
+                            type="button"
+                            onClick={() => updateSettings({ petSkin: sId })}
+                            className={`px-2 py-1 rounded-lg text-[10px] cursor-pointer transition ${
+                              activeSkin === sId ? themeClasses.btnActive : themeClasses.btn
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <span className={`text-[10px] block ${themeClasses.sub}`}>纸张主题</span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              ['deep', '深海'],
+                              ['cream', '围裙纸'],
+                              ['glass', '海雾'],
+                            ] as const
+                          ).map(([tId, label]) => (
+                            <button
+                              key={tId}
+                              type="button"
+                              onClick={() => updateSettings({ theme: tId, autoThemeByTime: false })}
+                              className={`py-1 rounded-lg text-[10px] cursor-pointer transition ${
+                                theme === tId ? themeClasses.btnActive : themeClasses.btn
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <span className={`text-[10px] block ${themeClasses.sub}`}>③ 默认隐私遮罩</span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              ['partial', '半遮'],
+                              ['full', '全遮'],
+                              ['none', '明文'],
+                            ] as const
+                          ).map(([mId, label]) => (
+                            <button
+                              key={mId}
+                              type="button"
+                              onClick={() =>
+                                updateSettings({
+                                  maskMode: mId,
+                                  maskByDefault: mId !== 'none',
+                                })
+                              }
+                              className={`py-1 rounded-lg text-[10px] cursor-pointer transition ${
+                                maskMode === mId ? themeClasses.btnActive : themeClasses.btn
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <span className={`text-[10px] ${themeClasses.muted}`}>
+                        纯本地离线保存，绝不联网上传；更多选项见「设置」页
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOnboardingOpen(false);
+                          updateSettings({ onboardingDismissed: true });
+                          showToast('初始配置已完成，祝今天工作顺心！');
+                        }}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-medium cursor-pointer shrink-0 transition ${themeClasses.primaryBtn}`}
+                      >
+                        完成配置
+                      </button>
+                    </div>
+                  </section>
+                )}
+
               {todayDay.unconfigured && (
                 <div
                   className={`px-3 py-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${themeClasses.warnPill}`}
