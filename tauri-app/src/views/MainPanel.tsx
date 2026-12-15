@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import {
   Award,
   BookOpen,
@@ -26,6 +27,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import {
+  AiTokenSnapshot,
   BankSettings,
   CompLeaveEntry,
   DayRecord,
@@ -35,6 +37,7 @@ import {
   ThemeMode,
   WorkBank,
   bankAchievements,
+  bankAiTokenEnabled,
   bankAllSeasons,
   bankAutoMaskTarget,
   bankCareerProfile,
@@ -46,6 +49,7 @@ import {
   bankDiligencePercentile,
   bankFormatDuration,
   bankFormatMoney,
+  bankFormatTokens,
   bankGoalProgress,
   bankGrowthHistoryContext,
   bankIsOvertimeMode,
@@ -72,10 +76,12 @@ import {
   bankToCsv,
   bankTotalOvertimeSeconds,
   bankUnlockedGlows,
+  bankUsdToCnyRate,
   defaultBank,
   defaultSettings,
 } from '../lib/bankCore';
 import type { PetReminder } from './PetWindow';
+import { AiFuelCard } from '../components/AiFuelCard';
 import { GrowthTab } from '../components/GrowthTab';
 import { HistoryTab } from '../components/HistoryTab';
 import { ReceiptModal } from '../components/ReceiptModal';
@@ -147,6 +153,16 @@ export const MainPanel: React.FC = () => {
   // Collapsible secondary blocks on Today view for single-screen focus
   const [goalsExpanded, setGoalsExpanded] = useState<boolean>(false);
   const [noteComposerOpen, setNoteComposerOpen] = useState<boolean>(false);
+  const [aiFuelExpanded, setAiFuelExpanded] = useState<boolean>(false);
+
+  // Local read-only CC-Switch AI token telemetry
+  const [aiSnapshot, setAiSnapshot] = useState<AiTokenSnapshot | null>(null);
+  const [aiLoading, setAiLoading] = useState<boolean>(false);
+  const [defaultCcSwitchDbPath, setDefaultCcSwitchDbPath] = useState<string>('');
+  const aiSnapshotRef = useRef<AiTokenSnapshot | null>(aiSnapshot);
+  aiSnapshotRef.current = aiSnapshot;
+  const lastAiFetchMsRef = useRef<number>(0);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
 
   // Manual note input
   const [noteMinutes, setNoteMinutes] = useState<string>('30');
@@ -289,6 +305,11 @@ export const MainPanel: React.FC = () => {
         : '今日所有里程碑均已达成！';
 
       const miniMode = bankMiniMode(currentBank.settings);
+      const aiOn = bankAiTokenEnabled(currentBank.settings);
+      const aiSnap = aiSnapshotRef.current;
+      const aiTodayText = aiOn && aiSnap?.available ? bankFormatTokens(aiSnap.today.totalTokens) : '';
+      const aiLast1hText = aiOn && aiSnap?.available ? bankFormatTokens(aiSnap.last1h.totalTokens) : '';
+
       void invoke('broadcast_pet_snapshot', {
         payload: {
           moneyText: bankFormatMoney(earned, 2, maskModeRef.current),
@@ -327,6 +348,8 @@ export const MainPanel: React.FC = () => {
           progressGlow: bankProgressGlow(currentBank.settings),
           sprintActive,
           sprintRemainingText,
+          aiTodayText,
+          aiLast1hText,
           petReminder: petReminderRef.current,
           milestoneSeq: milestoneSeqRef.current,
           levelUpEvent: levelUpEventRef.current,
@@ -495,6 +518,12 @@ export const MainPanel: React.FC = () => {
       try {
         const enabled = await invoke<boolean>('get_auto_launch');
         if (mounted) setAutoLaunch(Boolean(enabled));
+      } catch {
+        // ignore
+      }
+      try {
+        const defDb = await invoke<string>('get_default_cc_switch_db_path');
+        if (mounted && defDb) setDefaultCcSwitchDbPath(defDb);
       } catch {
         // ignore
       }
@@ -844,8 +873,92 @@ export const MainPanel: React.FC = () => {
     petReminder,
     sprintEndsAt,
     customPetImage,
+    aiSnapshot,
+    bank.settings.aiTokenEnabled,
     pushPetSnapshot,
   ]);
+
+  const aiTokenEnabled = bankAiTokenEnabled(bank.settings);
+  const ccSwitchDbPath = (bank.settings.ccSwitchDbPath || '').trim();
+  const usdToCnyRate = bankUsdToCnyRate(bank.settings);
+
+  const refreshAiSnapshot = useCallback(
+    async (explicitDbPath?: string) => {
+      if (!bankAiTokenEnabled(bankRef.current.settings)) {
+        setAiSnapshot(null);
+        return;
+      }
+      const now = new Date();
+      const todayStartSec = Math.floor(
+        new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000,
+      );
+      const nowSec = Math.floor(now.getTime() / 1000);
+      const pathArg = (explicitDbPath ?? bankRef.current.settings.ccSwitchDbPath ?? '').trim();
+      lastAiFetchMsRef.current = Date.now();
+      setAiLoading(true);
+      try {
+        const snap = await invoke<AiTokenSnapshot>('get_ai_token_snapshot', {
+          dbPath: pathArg ? pathArg : null,
+          todayStartSec,
+          nowSec,
+        });
+        setAiSnapshot(snap);
+      } catch {
+        setAiSnapshot(null);
+      } finally {
+        setAiLoading(false);
+      }
+    },
+    [],
+  );
+
+  // Adaptive CC-Switch SQLite polling: 15s when main panel is visible, 60s when hidden
+  useEffect(() => {
+    if (!aiTokenEnabled) {
+      setAiSnapshot(null);
+      return;
+    }
+    let cancelled = false;
+    let timerId: number | null = null;
+
+    const scheduleNext = async () => {
+      if (cancelled) return;
+      let visible = !document.hidden;
+      try {
+        visible = await getCurrentWindow().isVisible();
+      } catch {
+        // fallback to document.hidden outside Tauri
+      }
+      if (cancelled) return;
+      const delayMs = visible ? 15_000 : 60_000;
+      timerId = window.setTimeout(async () => {
+        if (cancelled) return;
+        await refreshAiSnapshot(ccSwitchDbPath);
+        void scheduleNext();
+      }, delayMs);
+    };
+
+    void refreshAiSnapshot(ccSwitchDbPath).then(() => scheduleNext());
+
+    const onFocus = () => {
+      if (Date.now() - lastAiFetchMsRef.current >= 4000) {
+        void refreshAiSnapshot(ccSwitchDbPath);
+      }
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [aiTokenEnabled, ccSwitchDbPath, refreshAiSnapshot]);
+
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [tab]);
 
   // Global keyboard shortcuts (Ctrl+1..4 switch tabs, Ctrl+M cycle mask, Esc collapse drawers)
   useEffect(() => {
@@ -870,6 +983,7 @@ export const MainPanel: React.FC = () => {
       } else if (e.key === 'Escape' && !receiptOpen) {
         setGoalsExpanded(false);
         setNoteComposerOpen(false);
+        setAiFuelExpanded(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1165,6 +1279,19 @@ export const MainPanel: React.FC = () => {
     showToast('已撤销该条调休核销');
   };
 
+  const handlePickCcSwitchDbPath = async () => {
+    try {
+      const picked = await invoke<string | null>('pick_cc_switch_db_file');
+      if (picked) {
+        updateSettings({ ccSwitchDbPath: picked });
+        showToast('已更新 CC-Switch 数据库路径');
+        void refreshAiSnapshot(picked);
+      }
+    } catch (err) {
+      showToast(`选择数据库失败：${String(err)}`);
+    }
+  };
+
   const startFocusSprint = (mins: number) => {
     setSprintEndsAt(Date.now() + mins * 60 * 1000);
     setTracking(true);
@@ -1380,7 +1507,7 @@ export const MainPanel: React.FC = () => {
         )}
 
         {/* Main Content Area */}
-        <main className="relative z-10 flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
+        <main ref={mainScrollRef} className="relative z-10 flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
           {tab === 'today' && (
             <>
               {todayDay.unconfigured && (
@@ -1766,6 +1893,27 @@ export const MainPanel: React.FC = () => {
                 )}
               </section>
 
+              {/* Collapsible Local Read-Only AI Token Fuel Card (hidden if DB missing or disabled) */}
+              {aiTokenEnabled && aiSnapshot?.available && (
+                <AiFuelCard
+                  snapshot={aiSnapshot}
+                  expanded={aiFuelExpanded}
+                  loading={aiLoading}
+                  maskMode={maskMode}
+                  todayEarnedCny={todayEarned}
+                  usdToCnyRate={usdToCnyRate}
+                  themeClasses={themeClasses}
+                  onToggleExpand={() => {
+                    setAiFuelExpanded(prev => {
+                      const next = !prev;
+                      if (next) void refreshAiSnapshot();
+                      return next;
+                    });
+                  }}
+                  onRefresh={() => void refreshAiSnapshot()}
+                />
+              )}
+
               <p className={`text-[10px] text-center pt-0.5 ${themeClasses.muted}`}>
                 * 参考金额按设置折算，非实际工资；加班仅计入投入与成长经验。
               </p>
@@ -1799,6 +1947,8 @@ export const MainPanel: React.FC = () => {
               days={bank.days}
               todayKey={todayKey}
               maskMode={maskMode}
+              aiTokenEnabled={aiTokenEnabled}
+              ccSwitchDbPath={ccSwitchDbPath}
               themeClasses={themeClasses}
               onExportCsv={() => void handleExportCsv()}
               onExportJson={() => void handleExportJson()}
@@ -1814,6 +1964,8 @@ export const MainPanel: React.FC = () => {
               autoLaunch={autoLaunch}
               customPetImage={customPetImage}
               ledgerPath={ledgerPath}
+              defaultCcSwitchDbPath={defaultCcSwitchDbPath}
+              aiTokenSnapshot={aiSnapshot}
               unlockedGlows={unlockedGlows}
               onUpdateSettings={updateSettings}
               onTogglePetVisible={visible => {
@@ -1824,6 +1976,10 @@ export const MainPanel: React.FC = () => {
               onImportCustomPetImage={() => void handleImportCustomPetImage()}
               onClearCustomPetImage={() => void handleClearCustomPetImage()}
               onImportLedger={mode => void handleImportLedger(mode)}
+              onPickCcSwitchDbPath={() => void handlePickCcSwitchDbPath()}
+              onRefreshAiTokens={() => {
+                void refreshAiSnapshot().then(() => showToast('已刷新 CC-Switch 统计'));
+              }}
               onOpenDataDir={() => void invoke('open_data_dir').catch(() => {})}
             />
           )}
@@ -1879,6 +2035,15 @@ export const MainPanel: React.FC = () => {
           motionEnabled={motionEnabled}
           careerLabel={`Lv.${career.level} ${career.title}`}
           seasonLabel={`${currentSeason.month} ${currentSeason.tier.name}`}
+          aiTodaySummary={
+            aiTokenEnabled && aiSnapshot?.available && aiSnapshot.today.totalTokens > 0
+              ? {
+                  totalTokens: aiSnapshot.today.totalTokens,
+                  requests: aiSnapshot.today.requests,
+                  costUsd: aiSnapshot.today.costUsd,
+                }
+              : null
+          }
           storageWarning={Boolean(fatalError)}
           onClose={() => setReceiptOpen(false)}
           onNotify={showToast}

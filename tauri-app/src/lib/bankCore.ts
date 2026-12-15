@@ -78,6 +78,9 @@ export interface BankSettings {
   petScale?: 0.8 | 1 | 1.25;
   petEdgeHide?: boolean;
   paydayDay?: number;
+  aiTokenEnabled?: boolean;
+  ccSwitchDbPath?: string;
+  usdToCnyRate?: number;
 }
 
 export interface CompLeaveEntry {
@@ -255,6 +258,9 @@ export function defaultSettings(): BankSettings {
     alwaysOnTop: false,
     petOnTop: true,
     petSkin: 'default',
+    aiTokenEnabled: true,
+    ccSwitchDbPath: '',
+    usdToCnyRate: 7.2,
   };
 }
 
@@ -1510,4 +1516,130 @@ export function bankMorningGreeting(todayKey: string, paydayLabel?: string): str
     extra = ' · 辛苦加班啦，注意劳逸结合';
   }
   return `早安！${weekLabel}开工顺利${extra}`;
+}
+
+/* ── AI Token 算力监控（只读本地 CC-Switch，独立于工时与薪资核算） ── */
+
+export const DEFAULT_USD_TO_CNY_RATE = 7.2;
+
+export interface AiWindowStats {
+  requests: number;
+  totalTokens: number;
+  uncachedInputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  costUsd: number;
+}
+
+export interface AiHourlyBucket {
+  hour: number;
+  requests: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface AiBreakdownItem {
+  name: string;
+  requests: number;
+  totalTokens: number;
+  costUsd: number;
+}
+
+export interface AiTokenSnapshot {
+  available: boolean;
+  dbPath: string;
+  error: string | null;
+  updatedAtMs: number;
+  today: AiWindowStats;
+  last1h: AiWindowStats;
+  last5h: AiWindowStats;
+  hourly: AiHourlyBucket[];
+  topApps: AiBreakdownItem[];
+  topModels: AiBreakdownItem[];
+}
+
+export interface AiPeriodSummary {
+  available: boolean;
+  dbPath: string;
+  error: string | null;
+  startDate: string;
+  endDate: string;
+  activeDays: number;
+  totals: AiWindowStats;
+  topApps: AiBreakdownItem[];
+  topModels: AiBreakdownItem[];
+}
+
+export function bankAiTokenEnabled(settings?: Partial<BankSettings>): boolean {
+  return settings?.aiTokenEnabled !== false;
+}
+
+export function bankUsdToCnyRate(settings?: Partial<BankSettings>): number {
+  const n = Number(settings?.usdToCnyRate);
+  if (!Number.isFinite(n) || n < 1 || n > 50) return DEFAULT_USD_TO_CNY_RATE;
+  return Math.round(n * 100) / 100;
+}
+
+export function bankFormatTokens(tokens: number): string {
+  const n = Math.max(0, Number(tokens) || 0);
+  if (n < 1_000) return `${Math.round(n)}`;
+  if (n < 1_000_000) return `${(n / 1_000).toFixed(1)}K`;
+  if (n < 1_000_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  return `${(n / 1_000_000_000).toFixed(2)}B`;
+}
+
+export function bankFormatUsd(amount: number, mode: MaskMode): string {
+  if (mode === 'full') return '$ ****';
+  const safe = Math.max(0, Number(amount) || 0);
+  return `$${safe.toFixed(2)}`;
+}
+
+export function bankAiCacheHitRate(
+  stats?: Pick<AiWindowStats, 'uncachedInputTokens' | 'cacheReadTokens'> | null,
+): number {
+  if (!stats) return 0;
+  const uncached = Math.max(0, Number(stats.uncachedInputTokens) || 0);
+  const cached = Math.max(0, Number(stats.cacheReadTokens) || 0);
+  const denom = uncached + cached;
+  if (denom <= 0) return 0;
+  return Math.max(0, Math.min(100, (cached / denom) * 100));
+}
+
+export function bankAiBurnRatePerHour(last5hTokens: number): number {
+  return Math.max(0, Number(last5hTokens) || 0) / 5;
+}
+
+export function bankAiLeverageRatio(
+  costUsd: number,
+  todayEarnedCny: number,
+  usdToCnyRate: number = DEFAULT_USD_TO_CNY_RATE,
+): number | null {
+  const usd = Math.max(0, Number(costUsd) || 0);
+  const cny = Number(todayEarnedCny) || 0;
+  const rate = Number.isFinite(usdToCnyRate) && usdToCnyRate > 0 ? usdToCnyRate : DEFAULT_USD_TO_CNY_RATE;
+  if (usd <= 0 || cny < 1) return null;
+  return (usd * rate) / cny;
+}
+
+export function bankFormatAiAppLabel(appType: string): string {
+  const key = (appType || '').trim().toLowerCase();
+  switch (key) {
+    case 'agy':
+      return 'Antigravity';
+    case 'claude':
+      return 'Claude Code';
+    case 'claude-desktop':
+      return 'Claude Desktop';
+    case 'codex':
+      return 'Codex';
+    case 'workbuddy':
+      return 'WorkBuddy';
+    case 'gemini':
+      return 'Gemini CLI';
+    case 'dsh':
+      return 'DSH';
+    default:
+      return (appType || 'unknown').trim() || 'unknown';
+  }
 }

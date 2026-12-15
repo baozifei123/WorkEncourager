@@ -1,12 +1,18 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, TrendingUp } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Cpu, Download, TrendingUp } from 'lucide-react';
 import {
+  AiPeriodSummary,
   DayRecord,
   MaskMode,
   PeriodRange,
+  bankAiCacheHitRate,
   bankDayAmount,
+  bankFormatAiAppLabel,
   bankFormatDuration,
   bankFormatMoney,
+  bankFormatTokens,
+  bankFormatUsd,
   bankHistoryDate,
   bankHistoryDateKey,
   bankIsRestDay,
@@ -24,6 +30,8 @@ interface HistoryTabProps {
   days: Record<string, DayRecord>;
   todayKey: string;
   maskMode: MaskMode;
+  aiTokenEnabled?: boolean;
+  ccSwitchDbPath?: string;
   themeClasses: ThemeTokens;
   onExportCsv: () => void;
   onExportJson: () => void;
@@ -58,6 +66,8 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   days,
   todayKey,
   maskMode,
+  aiTokenEnabled = true,
+  ccSwitchDbPath = '',
   themeClasses,
   onExportCsv,
   onExportJson,
@@ -67,6 +77,7 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   const [sortField, setSortField] = useState<SortField>('date');
   const [sortAsc, setSortAsc] = useState<boolean>(false);
   const [hoveredDate, setHoveredDate] = useState<string | null>(null);
+  const [aiPeriod, setAiPeriod] = useState<AiPeriodSummary | null>(null);
 
   const range: PeriodRange = useMemo(() => {
     if (periodMode === 'week') {
@@ -74,6 +85,33 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
     }
     return bankMonthRange(anchorDate.slice(0, 7)) ?? bankMonthRange(todayKey.slice(0, 7))!;
   }, [periodMode, anchorDate, todayKey]);
+
+  useEffect(() => {
+    if (!aiTokenEnabled) {
+      setAiPeriod(null);
+      return;
+    }
+    const startObj = bankHistoryDate(range.start);
+    const endObj = bankHistoryDate(range.end);
+    if (!startObj || !endObj) return;
+    let cancelled = false;
+    void invoke<AiPeriodSummary>('get_ai_token_period_summary', {
+      dbPath: ccSwitchDbPath.trim() ? ccSwitchDbPath.trim() : null,
+      startDate: range.start,
+      endDate: range.end,
+      startTs: Math.floor(startObj.getTime() / 1000),
+      endTs: Math.floor(endObj.getTime() / 1000),
+    })
+      .then(res => {
+        if (!cancelled) setAiPeriod(res);
+      })
+      .catch(() => {
+        if (!cancelled) setAiPeriod(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [aiTokenEnabled, ccSwitchDbPath, range.start, range.end]);
 
   const dateList = useMemo(() => enumerateRangeDates(range), [range]);
   const totals = useMemo(() => bankPeriodTotals(days, range), [days, range]);
@@ -291,6 +329,73 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
           )}
         </div>
       </section>
+
+      {/* Period AI Compute Summary Strip (auto-hidden when CC-Switch DB unavailable or disabled) */}
+      {aiTokenEnabled && aiPeriod?.available && (
+        <section className={`rounded-2xl border px-3.5 py-2.5 space-y-1.5 ${themeClasses.card}`}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Cpu size={13} className={`shrink-0 ${themeClasses.accentText}`} />
+              <span className="text-xs font-semibold shrink-0">本期 AI 算力</span>
+              {aiPeriod.activeDays > 0 && (
+                <span
+                  className={`font-ledger-mono text-[9.5px] px-1.5 py-0.5 rounded-full border shrink-0 ${themeClasses.neutralPill}`}
+                >
+                  {aiPeriod.activeDays}天有调用
+                </span>
+              )}
+            </div>
+            <span className={`font-ledger-mono text-xs font-bold shrink-0 ${themeClasses.accentText}`}>
+              {bankFormatUsd(aiPeriod.totals.costUsd, maskMode)}
+            </span>
+          </div>
+
+          {aiPeriod.totals.totalTokens > 0 ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] font-ledger-mono">
+                <span>
+                  总计 <strong>{bankFormatTokens(aiPeriod.totals.totalTokens)}</strong>
+                  <span className={`ml-1.5 text-[10px] ${themeClasses.sub}`}>
+                    ({aiPeriod.totals.requests}次)
+                  </span>
+                </span>
+                <span className={`text-[10px] ${themeClasses.sub}`}>
+                  净入 {bankFormatTokens(aiPeriod.totals.uncachedInputTokens)} · 净出{' '}
+                  {bankFormatTokens(aiPeriod.totals.outputTokens)} · 缓存命中{' '}
+                  {bankAiCacheHitRate(aiPeriod.totals).toFixed(1)}%
+                </span>
+              </div>
+              {(aiPeriod.topApps.length > 0 || aiPeriod.topModels.length > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {aiPeriod.topApps.slice(0, 3).map(app => {
+                    const share = Math.round((app.totalTokens / aiPeriod.totals.totalTokens) * 100);
+                    return (
+                      <span
+                        key={app.name}
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-ledger-mono ${themeClasses.neutralPill}`}
+                      >
+                        {bankFormatAiAppLabel(app.name)} {share}%
+                      </span>
+                    );
+                  })}
+                  {aiPeriod.topModels[0] && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full border text-[10px] font-ledger-mono truncate max-w-[180px] ${themeClasses.infoPill}`}
+                      title={`主力模型：${aiPeriod.topModels[0].name}（${bankFormatTokens(aiPeriod.topModels[0].totalTokens)}）`}
+                    >
+                      主力 {aiPeriod.topModels[0].name}
+                    </span>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className={`text-[11px] ${themeClasses.muted}`}>
+              该周期内暂无 CC-Switch 调用记录
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Daily Active Hours Bar Chart */}
       <section className={`rounded-2xl border p-3.5 space-y-2 ${themeClasses.card}`}>

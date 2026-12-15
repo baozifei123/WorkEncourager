@@ -59,6 +59,8 @@ export interface PetSnapshot {
   progressGlow?: ProgressGlowId;
   sprintActive?: boolean;
   sprintRemainingText?: string;
+  aiTodayText?: string;
+  aiLast1hText?: string;
   petReminder?: PetReminder | null;
   milestoneSeq?: number;
   levelUpEvent?: { level: number; title: string; seq: number } | null;
@@ -101,6 +103,8 @@ const DEFAULT_SNAP: PetSnapshot = {
   progressGlow: 'ocean',
   sprintActive: false,
   sprintRemainingText: '',
+  aiTodayText: '',
+  aiLast1hText: '',
   petReminder: null,
   milestoneSeq: 0,
   levelUpEvent: null,
@@ -782,6 +786,11 @@ export const PetWindow: React.FC = () => {
             )}
             {snap.paydayText && (
               <div className={`truncate font-medium ${petTheme.hoverOvertime}`}>{snap.paydayText}</div>
+            )}
+            {snap.aiTodayText && (
+              <div className={`truncate font-ledger-mono ${petTheme.hoverSub}`}>
+                AI 今日 {snap.aiTodayText} · 近1h {snap.aiLast1hText || '0'}
+              </div>
             )}
             <PointerTail />
           </div>

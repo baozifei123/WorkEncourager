@@ -4,6 +4,10 @@ import {
   PET_SKINS,
   THEME_DEFAULT_ALPHA,
   bankAchievements,
+  bankAiBurnRatePerHour,
+  bankAiCacheHitRate,
+  bankAiLeverageRatio,
+  bankAiTokenEnabled,
   bankAllSeasons,
   bankAutoMaskTarget,
   bankCareerProfile,
@@ -12,7 +16,10 @@ import {
   bankDayExp,
   bankDiligencePercentile,
   bankDrawFortune,
+  bankFormatAiAppLabel,
   bankFormatMoney,
+  bankFormatTokens,
+  bankFormatUsd,
   bankGoalProgress,
   bankGrowthHistoryContext,
   bankGrowthProfile,
@@ -34,6 +41,7 @@ import {
   bankSnapshotForDate,
   bankThemeAlpha,
   bankUnlockedGlows,
+  bankUsdToCnyRate,
   bankWeekRange,
   bankWeekdayAverages,
   defaultBank,
@@ -403,6 +411,50 @@ describe('bankCore', () => {
 
       expect(bankMorningGreeting('2026-12-04')).toContain('周五');
       expect(bankMorningGreeting('2026-12-03', '距发薪 7 天')).toContain('距发薪 7 天');
+    });
+  });
+
+  describe('AI token formatting, cache hit rate, burn rate, and leverage helpers', () => {
+    it('formats token counts cleanly across raw, K, M, and B scales', () => {
+      expect(bankFormatTokens(0)).toBe('0');
+      expect(bankFormatTokens(842)).toBe('842');
+      expect(bankFormatTokens(12_450)).toBe('12.4K');
+      expect(bankFormatTokens(579_021_721)).toBe('579.0M');
+      expect(bankFormatTokens(1_245_000_000)).toBe('1.25B');
+      expect(bankFormatTokens(-100)).toBe('0');
+    });
+
+    it('masks USD cost only in full privacy mode while keeping partial/none readable', () => {
+      expect(bankFormatUsd(314.951, 'none')).toBe('$314.95');
+      expect(bankFormatUsd(314.951, 'partial')).toBe('$314.95');
+      expect(bankFormatUsd(314.951, 'full')).toBe('$ ****');
+    });
+
+    it('computes cache hit rate, 5h burn rate, and non-deducting AI leverage ratio', () => {
+      expect(bankAiCacheHitRate({ uncachedInputTokens: 47_590_545, cacheReadTokens: 527_006_151 })).toBeCloseTo(
+        91.717,
+        2,
+      );
+      expect(bankAiCacheHitRate({ uncachedInputTokens: 0, cacheReadTokens: 0 })).toBe(0);
+      expect(bankAiBurnRatePerHour(258_409_572)).toBeCloseTo(51_681_914.4, 1);
+
+      expect(bankAiLeverageRatio(100, 720, 7.2)).toBeCloseTo(1.0, 4);
+      expect(bankAiLeverageRatio(300, 600, 7.2)).toBeCloseTo(3.6, 4);
+      expect(bankAiLeverageRatio(0, 600, 7.2)).toBeNull();
+      expect(bankAiLeverageRatio(50, 0.5, 7.2)).toBeNull(); // guards near-zero early day
+    });
+
+    it('normalizes AI settings defaults and friendly app labels', () => {
+      expect(bankAiTokenEnabled(undefined)).toBe(true);
+      expect(bankAiTokenEnabled({ aiTokenEnabled: false })).toBe(false);
+      expect(bankUsdToCnyRate(undefined)).toBe(7.2);
+      expect(bankUsdToCnyRate({ usdToCnyRate: 7.15 })).toBe(7.15);
+      expect(bankUsdToCnyRate({ usdToCnyRate: 99 })).toBe(7.2);
+
+      expect(bankFormatAiAppLabel('agy')).toBe('Antigravity');
+      expect(bankFormatAiAppLabel('claude')).toBe('Claude Code');
+      expect(bankFormatAiAppLabel('codex')).toBe('Codex');
+      expect(bankFormatAiAppLabel('custom-agent')).toBe('custom-agent');
     });
   });
 });

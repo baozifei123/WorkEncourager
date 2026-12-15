@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Check, FolderOpen, ImagePlus, Lock, Plus, Trash2, Upload } from 'lucide-react';
+import { Check, Cpu, FolderOpen, ImagePlus, Lock, Plus, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react';
 import {
+  AiTokenSnapshot,
   BankSettings,
   CalculationMode,
   LockMode,
@@ -12,12 +13,15 @@ import {
   ProgressGlowId,
   ThemeMode,
   TitleStyle,
+  bankAiTokenEnabled,
+  bankFormatTokens,
   bankMiniMode,
   bankParseCustomGoals,
   bankPetScale,
   bankProgressGlow,
   bankThemeAlpha,
   bankTitleStyle,
+  bankUsdToCnyRate,
   bankValidDate,
   bankWeekHours,
 } from '../lib/bankCore';
@@ -31,6 +35,8 @@ interface SettingsTabProps {
   autoLaunch: boolean;
   customPetImage: string | null;
   ledgerPath: string;
+  defaultCcSwitchDbPath: string;
+  aiTokenSnapshot: AiTokenSnapshot | null;
   unlockedGlows: Record<ProgressGlowId, { unlocked: boolean; requirement: string }>;
   onUpdateSettings: (patch: Partial<BankSettings>) => void;
   onTogglePetVisible: (visible: boolean) => void;
@@ -38,6 +44,8 @@ interface SettingsTabProps {
   onImportCustomPetImage: () => void;
   onClearCustomPetImage: () => void;
   onImportLedger: (mode: 'merge' | 'replace') => void;
+  onPickCcSwitchDbPath: () => void;
+  onRefreshAiTokens: () => void;
   onOpenDataDir: () => void;
 }
 
@@ -73,6 +81,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   autoLaunch,
   customPetImage,
   ledgerPath,
+  defaultCcSwitchDbPath,
+  aiTokenSnapshot,
   unlockedGlows,
   onUpdateSettings,
   onTogglePetVisible,
@@ -80,6 +90,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onImportCustomPetImage,
   onClearCustomPetImage,
   onImportLedger,
+  onPickCcSwitchDbPath,
+  onRefreshAiTokens,
   onOpenDataDir,
 }) => {
   const currentMonthKey = todayKey.slice(0, 7);
@@ -101,6 +113,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const petScale = bankPetScale(settings);
   const titleStyle = bankTitleStyle(settings);
   const progressGlow = bankProgressGlow(settings);
+  const aiEnabled = bankAiTokenEnabled(settings);
+  const usdRate = bankUsdToCnyRate(settings);
+  const effectiveDbPath = (settings.ccSwitchDbPath || '').trim() || defaultCcSwitchDbPath;
 
   const goalValidation = useMemo(
     () => bankParseCustomGoals(settings.customGoals),
@@ -730,7 +745,114 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </p>
       </section>
 
-      {/* 6. Privacy, Lock-screen, System & Ledger Import */}
+      {/* 6. AI Token Monitor (CC-Switch Local Read-Only) */}
+      <section className={`rounded-2xl border p-4 space-y-3 ${themeClasses.card}`}>
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <div className={`font-ledger-mono text-[9px] tracking-[0.16em] uppercase ${themeClasses.muted}`}>
+              AI COMPUTE · CC-SWITCH
+            </div>
+            <h2 className="font-semibold text-sm mt-0.5 flex items-center gap-1.5">
+              <Cpu size={14} className={themeClasses.accentText} />
+              <span>AI 算力监控（本地只读）</span>
+            </h2>
+          </div>
+          <span
+            className={`px-2 py-0.5 rounded-full border text-[10px] font-ledger-mono shrink-0 ${
+              !aiEnabled
+                ? themeClasses.neutralPill
+                : aiTokenSnapshot?.available
+                  ? themeClasses.positivePill
+                  : themeClasses.warnPill
+            }`}
+          >
+            {!aiEnabled
+              ? '已关闭'
+              : aiTokenSnapshot?.available
+                ? `已连接 · 今日 ${bankFormatTokens(aiTokenSnapshot.today.totalTokens)}`
+                : '未检测到库'}
+          </span>
+        </div>
+
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={aiEnabled}
+            onChange={e => onUpdateSettings({ aiTokenEnabled: e.target.checked })}
+          />
+          <span>启用 CC-Switch Token 统计（纯离线只读，不参与薪资扣减）</span>
+        </label>
+
+        {aiEnabled && (
+          <div className="space-y-2.5 pt-0.5">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className={themeClasses.sub}>CC-Switch 数据库路径（cc-switch.db）</span>
+                {settings.ccSwitchDbPath && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateSettings({ ccSwitchDbPath: '' })}
+                    className={`text-[10px] flex items-center gap-0.5 cursor-pointer hover:underline ${themeClasses.accentText}`}
+                  >
+                    <RotateCcw size={10} /> 恢复默认
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <div
+                  className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border font-ledger-mono text-[10.5px] truncate ${themeClasses.subtleBg} ${themeClasses.border} ${themeClasses.sub}`}
+                  title={effectiveDbPath || '%USERPROFILE%\\.cc-switch\\cc-switch.db'}
+                >
+                  {effectiveDbPath || '%USERPROFILE%\\.cc-switch\\cc-switch.db'}
+                </div>
+                <button
+                  type="button"
+                  onClick={onPickCcSwitchDbPath}
+                  className={`px-2.5 py-1.5 rounded-lg text-[11px] shrink-0 cursor-pointer transition ${themeClasses.btn}`}
+                >
+                  选择
+                </button>
+                <button
+                  type="button"
+                  onClick={onRefreshAiTokens}
+                  title="重新检测并刷新"
+                  className={`p-1.5 rounded-lg shrink-0 cursor-pointer transition ${themeClasses.btn}`}
+                >
+                  <RefreshCw size={12} />
+                </button>
+              </div>
+              {aiTokenSnapshot?.error && (
+                <p className={`text-[10.5px] ${themeClasses.stampText}`}>{aiTokenSnapshot.error}</p>
+              )}
+            </div>
+
+            <label className="flex items-center justify-between gap-3">
+              <div>
+                <div className={themeClasses.sub}>算力杠杆换算汇率（USD → CNY）</div>
+                <div className={`text-[10px] ${themeClasses.muted}`}>
+                  仅用于趣味测算「今日调用了相当于工资几倍的算力」，绝不扣减工资
+                </div>
+              </div>
+              <input
+                type="number"
+                step="0.05"
+                min={1}
+                max={50}
+                value={usdRate}
+                onChange={e => {
+                  const val = Number(e.target.value);
+                  if (Number.isFinite(val) && val >= 1 && val <= 50) {
+                    onUpdateSettings({ usdToCnyRate: Math.round(val * 100) / 100 });
+                  }
+                }}
+                className={`w-20 text-right px-2 py-1 rounded-lg border font-ledger-mono shrink-0 ${themeClasses.input}`}
+              />
+            </label>
+          </div>
+        )}
+      </section>
+
+      {/* 7. Privacy, Lock-screen, System & Ledger Import */}
       <section className={`rounded-2xl border p-4 space-y-3 ${themeClasses.card}`}>
         <h2 className="font-semibold text-sm">隐私、系统与账本迁移</h2>
         <div className="grid grid-cols-2 gap-3">

@@ -1,3 +1,6 @@
+mod ai_tokens;
+
+use ai_tokens::{AiPeriodSummary, AiTokenSnapshot};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -931,6 +934,58 @@ fn show_pet_context_menu(
 }
 
 #[tauri::command]
+fn get_default_cc_switch_db_path() -> String {
+    ai_tokens::default_cc_switch_db_path()
+        .to_string_lossy()
+        .to_string()
+}
+
+#[tauri::command]
+fn pick_cc_switch_db_file(app: AppHandle) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("选择 CC-Switch 数据库文件 (cc-switch.db)")
+        .add_filter("SQLite 数据库", &["db", "sqlite", "sqlite3"])
+        .blocking_pick_file();
+    let Some(file_path) = picked else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("无效文件路径: {e}"))?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+async fn get_ai_token_snapshot(
+    db_path: Option<String>,
+    today_start_sec: Option<i64>,
+    now_sec: Option<i64>,
+) -> AiTokenSnapshot {
+    tauri::async_runtime::spawn_blocking(move || {
+        ai_tokens::load_ai_token_snapshot(db_path, today_start_sec, now_sec)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn get_ai_token_period_summary(
+    db_path: Option<String>,
+    start_date: String,
+    end_date: String,
+    start_ts: i64,
+    end_ts: i64,
+) -> AiPeriodSummary {
+    tauri::async_runtime::spawn_blocking(move || {
+        ai_tokens::load_ai_token_period_summary(db_path, start_date, end_date, start_ts, end_ts)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[tauri::command]
 fn quit_app(app: AppHandle) {
     if let Some(flag) = app.try_state::<QuittingFlag>() {
         flag.0.store(true, Ordering::SeqCst);
@@ -1136,6 +1191,10 @@ pub fn run() {
             pick_import_ledger_file,
             save_binary_file,
             show_pet_context_menu,
+            get_default_cc_switch_db_path,
+            pick_cc_switch_db_file,
+            get_ai_token_snapshot,
+            get_ai_token_period_summary,
             quit_app
         ])
         .build(tauri::generate_context!())

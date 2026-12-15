@@ -9,9 +9,17 @@ import {
   bankDayExp,
   bankFormatDuration,
   bankFormatMoney,
+  bankFormatTokens,
+  bankFormatUsd,
   bankManualMinutes,
   bankOvertime,
 } from '../lib/bankCore';
+
+export interface ReceiptAiSummary {
+  totalTokens: number;
+  requests: number;
+  costUsd: number;
+}
 
 interface ReceiptModalProps {
   open: boolean;
@@ -23,6 +31,7 @@ interface ReceiptModalProps {
   motionEnabled?: boolean;
   careerLabel?: string;
   seasonLabel?: string;
+  aiTodaySummary?: ReceiptAiSummary | null;
   storageWarning: boolean;
   onClose: () => void;
   onNotify?: (msg: string) => void;
@@ -36,13 +45,15 @@ function renderReceiptCardBase64(opts: {
   todayMoney: string;
   monthMoney: string;
   expText: string;
+  aiText?: string;
   careerLabel: string;
   seasonLabel: string;
   theme: ThemeMode;
   notes: { time?: string; minutes: number; note: string }[];
 }): string {
   const width = 880;
-  const extraH = Math.min(opts.notes.length, 4) * 38 + (opts.notes.length > 0 ? 52 : 0);
+  const aiExtraH = opts.aiText ? 84 : 0;
+  const extraH = Math.min(opts.notes.length, 4) * 38 + (opts.notes.length > 0 ? 52 : 0) + aiExtraH;
   const height = 980 + extraH;
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -118,6 +129,9 @@ function renderReceiptCardBase64(opts: {
     ['本月累计参考', opts.monthMoney],
     ['今日成长经验', opts.expText, isCream ? '#1c6b45' : '#6ee7b7'],
   ];
+  if (opts.aiText) {
+    rows.push(['今日 AI 算力', opts.aiText, isCream ? '#2c5470' : '#7dd3fc']);
+  }
 
   let y = 308;
   for (const [label, value, color] of rows) {
@@ -176,6 +190,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   motionEnabled = true,
   careerLabel = '工时银行',
   seasonLabel = '本月赛季',
+  aiTodaySummary = null,
   storageWarning,
   onClose,
   onNotify,
@@ -199,6 +214,10 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
   const expGained = bankDayExp(day).totalExp;
   const manualNotes = day.manualEntries ?? [];
   const manualMins = bankManualMinutes(day);
+  const hasAiSummary = Boolean(aiTodaySummary && aiTodaySummary.totalTokens > 0);
+  const aiRowText = hasAiSummary
+    ? `${bankFormatTokens(aiTodaySummary!.totalTokens)} · ${bankFormatUsd(aiTodaySummary!.costUsd, maskMode)}`
+    : '';
 
   const summaryLines = [
     `【上班鼓励器 · 今日收工签章】${dateKey}`,
@@ -208,6 +227,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
     `本月累计：${bankFormatMoney(monthAmount, 2, maskMode)}`,
     `今日成长：+${expGained.toFixed(1)} EXP（${careerLabel} · ${seasonLabel}）`,
   ];
+  if (hasAiSummary) {
+    summaryLines.push(
+      `今日 AI 算力：${bankFormatTokens(aiTodaySummary!.totalTokens)}（${aiTodaySummary!.requests} 次 · ${bankFormatUsd(aiTodaySummary!.costUsd, maskMode)}）`,
+    );
+  }
   if (manualNotes.length > 0) {
     summaryLines.push(
       `手动备注（${manualMins}m）：${manualNotes
@@ -245,6 +269,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
         todayMoney: bankFormatMoney(todayEarned, 2, maskMode),
         monthMoney: bankFormatMoney(monthAmount, 2, maskMode),
         expText: `+${expGained.toFixed(1)} EXP`,
+        aiText: hasAiSummary ? aiRowText : undefined,
         careerLabel,
         seasonLabel,
         theme,
@@ -353,6 +378,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({
                 +{expGained.toFixed(1)} EXP
               </td>
             </tr>
+            {hasAiSummary && (
+              <tr className={`border-b border-dashed ${rowBorder}`}>
+                <td className="py-2">今日 AI 算力</td>
+                <td className="py-2 text-right font-ledger-mono font-semibold text-[#2c5470]">
+                  {aiRowText}
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
 
