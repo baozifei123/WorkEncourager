@@ -1,6 +1,6 @@
 [package]
 name = "work-encourager"
-version = "2.2.1"
+version = "2.3.0"
 description = "上班鼓励器 · 工时银行（Tauri v2 原生桌面版）"
 authors = ["WorkEncourager"]
 edition = "2021"

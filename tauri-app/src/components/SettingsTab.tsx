@@ -16,6 +16,7 @@ import {
   ProgressGlowId,
   ThemeMode,
   TitleStyle,
+  bankAiAutoArmor,
   bankAiHeatSensitivity,
   bankAiPetReaction,
   bankAiTokenEnabled,
@@ -66,9 +67,11 @@ const WEEKDAY_ORDER: { label: string; dayIndex: number }[] = [
 ];
 
 const SKIN_CARDS: { id: PetSkinId; tagline: string }[] = [
-  { id: 'default', tagline: '经典深海女仆' },
-  { id: 'warm-assistant', tagline: '奶油焦糖卫衣' },
-  { id: 'armored-whale', tagline: '柔紫手绘纸翼' },
+  { id: 'default', tagline: '深海女仆本尊' },
+  { id: 'warm-assistant', tagline: 'Claude 卫衣' },
+  { id: 'armored-whale', tagline: 'GPT 纸壳翼' },
+  { id: 'cyber-whale', tagline: '全息机能装' },
+  { id: 'mecha-whale', tagline: '光翼重装机甲' },
   { id: 'custom', tagline: '导入本地立绘' },
 ];
 
@@ -122,6 +125,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const progressGlow = bankProgressGlow(settings);
   const aiEnabled = bankAiTokenEnabled(settings);
   const aiPetReaction = bankAiPetReaction(settings);
+  const aiAutoArmor = bankAiAutoArmor(settings);
   const aiHeatSensitivity = bankAiHeatSensitivity(settings);
   const usdRate = bankUsdToCnyRate(settings);
   const effectiveDbPath = (settings.ccSwitchDbPath || '').trim() || defaultCcSwitchDbPath;
@@ -281,7 +285,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <span className={`text-[10px] ${themeClasses.muted}`}>皮肤与主题独立搭配</span>
         </div>
 
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-3 gap-2">
           {SKIN_CARDS.map(({ id, tagline }) => {
             const selected = activeSkin === id;
             const isCustom = id === 'custom';
@@ -800,11 +804,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 checked={aiPetReaction}
                 onChange={e => onUpdateSettings({ aiPetReaction: e.target.checked })}
               />
-              <span>桌宠 AI 燃速反应（高消耗时跑动、速度线、冒汗与里程碑彩蛋）</span>
+              <span>桌宠 AI 燃速反应（切换专属手绘高燃 / 过载立绘与里程碑彩蛋）</span>
             </label>
 
             {aiPetReaction && (
               <div className="space-y-2">
+                <label className="flex items-center gap-2 cursor-pointer pl-5">
+                  <input
+                    type="checkbox"
+                    checked={aiAutoArmor}
+                    onChange={e => onUpdateSettings({ aiAutoArmor: e.target.checked })}
+                  />
+                  <span className={themeClasses.sub}>
+                    高燃自动变身武装（日常装在冲刺→星核机能、过载→重装机甲）
+                  </span>
+                </label>
+
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className={themeClasses.sub}>燃速反应灵敏度（15m / 1h 双窗取高）</div>
@@ -829,21 +844,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
 
                 <div className={`rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 ${themeClasses.subtleBg}`}>
-                  <span className={`text-[10.5px] ${themeClasses.sub}`}>立即预览桌宠燃速动效（8 秒后自动恢复）</span>
+                  <span className={`text-[10.5px] ${themeClasses.sub}`}>预览桌宠专属手绘姿态（8 秒后自动恢复）</span>
                   <div className="flex gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={() => onPreviewAiHeat('sprint')}
                       className={`px-2 py-0.5 rounded-lg text-[10.5px] cursor-pointer transition ${themeClasses.btn}`}
                     >
-                      🏃 试跑冲刺
+                      ⚡ 试看高燃
                     </button>
                     <button
                       type="button"
                       onClick={() => onPreviewAiHeat('overheat')}
                       className={`px-2 py-0.5 rounded-lg text-[10.5px] cursor-pointer transition ${themeClasses.primaryBtn}`}
                     >
-                      🔥 试跑冒汗
+                      🔥 试看过载
                     </button>
                   </div>
                 </div>

@@ -851,6 +851,10 @@ fn show_pet_context_menu(
         .map_err(|e| e.to_string())?;
     let skin_armored = CheckMenuItem::with_id(&app, "pet_skin_armored-whale", "紫翼伪装", true, state.skin == "armored-whale", None::<&str>)
         .map_err(|e| e.to_string())?;
+    let skin_cyber = CheckMenuItem::with_id(&app, "pet_skin_cyber-whale", "星核机能", true, state.skin == "cyber-whale", None::<&str>)
+        .map_err(|e| e.to_string())?;
+    let skin_mecha = CheckMenuItem::with_id(&app, "pet_skin_mecha-whale", "重装机甲", true, state.skin == "mecha-whale", None::<&str>)
+        .map_err(|e| e.to_string())?;
     let skin_custom = CheckMenuItem::with_id(
         &app,
         "pet_skin_custom",
@@ -864,7 +868,7 @@ fn show_pet_context_menu(
         &app,
         "切换皮肤",
         true,
-        &[&skin_default, &skin_warm, &skin_armored, &skin_custom],
+        &[&skin_default, &skin_warm, &skin_armored, &skin_cyber, &skin_mecha, &skin_custom],
     )
     .map_err(|e| e.to_string())?;
 

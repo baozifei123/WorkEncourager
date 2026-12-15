@@ -4,6 +4,7 @@ import {
   PET_SKINS,
   THEME_DEFAULT_ALPHA,
   bankAchievements,
+  bankAiAutoArmor,
   bankAiBurnRatePerHour,
   bankAiCacheHitRate,
   bankAiHeatLevel,
@@ -41,6 +42,7 @@ import {
   bankPetAvatarUrl,
   bankPetSpriteUrl,
   bankPreviousRange,
+  bankResolveAiPetVisual,
   bankSeasonProfile,
   bankSnapshotForDate,
   bankThemeAlpha,
@@ -492,6 +494,42 @@ describe('bankCore', () => {
       expect(bankAiTodayMilestoneIndex(100_000_000)).toBe(1);
       expect(bankAiTodayMilestoneIndex(579_000_000)).toBe(2);
       expect(bankAiTodayMilestoneIndex(1_200_000_000)).toBe(3);
+    });
+
+    it('resolves Cyber/Mecha skins and 2-stage auto-armor transform cleanly', () => {
+      expect(PET_SKINS['cyber-whale'].label).toBe('星核机能');
+      expect(PET_SKINS['mecha-whale'].label).toBe('重装机甲');
+      expect(bankAiAutoArmor(undefined)).toBe(true);
+      expect(bankAiAutoArmor({ aiAutoArmor: false })).toBe(false);
+
+      // Auto-armor ON with everyday skin: sprint -> cyber-whale ai-busy, overheat -> mecha-whale ai-overheat
+      expect(bankResolveAiPetVisual('default', 'working', 'sprint', true, true, true)).toEqual({
+        skin: 'cyber-whale',
+        pose: 'ai-busy',
+      });
+      expect(bankResolveAiPetVisual('warm-assistant', 'working', 'overheat', true, true, true)).toEqual({
+        skin: 'mecha-whale',
+        pose: 'ai-overheat',
+      });
+      // Auto-armor OFF: stays in own outfit with bespoke ai-busy / ai-overheat pose
+      expect(bankResolveAiPetVisual('default', 'working', 'overheat', true, false, true)).toEqual({
+        skin: 'default',
+        pose: 'ai-overheat',
+      });
+      // Already wearing cyber-whale with auto-armor ON: keeps cyber-whale own ai-overheat pose
+      expect(bankResolveAiPetVisual('cyber-whale', 'working', 'overheat', true, true, true)).toEqual({
+        skin: 'cyber-whale',
+        pose: 'ai-overheat',
+      });
+      // Custom image or reaction disabled stays untouched
+      expect(bankResolveAiPetVisual('custom', 'working', 'overheat', true, true, true)).toEqual({
+        skin: 'custom',
+        pose: 'working',
+      });
+      expect(bankResolveAiPetVisual('default', 'tired', 'overheat', true, true, false)).toEqual({
+        skin: 'default',
+        pose: 'tired',
+      });
     });
   });
 });

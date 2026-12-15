@@ -3,7 +3,13 @@
 export type CalculationMode = 'hours' | 'days';
 export type MaskMode = 'full' | 'partial' | 'none';
 export type ThemeMode = 'deep' | 'cream' | 'glass';
-export type PetSkinId = 'default' | 'warm-assistant' | 'armored-whale' | 'custom';
+export type PetSkinId =
+  | 'default'
+  | 'warm-assistant'
+  | 'armored-whale'
+  | 'cyber-whale'
+  | 'mecha-whale'
+  | 'custom';
 export type MiniMode = 'always' | 'hover' | 'hidden';
 export type LockMode = 'off' | 'manual' | 'auto';
 export type TitleStyle = 'growth' | 'audit';
@@ -82,6 +88,7 @@ export interface BankSettings {
   ccSwitchDbPath?: string;
   usdToCnyRate?: number;
   aiPetReaction?: boolean;
+  aiAutoArmor?: boolean;
   aiHeatSensitivity?: AiHeatSensitivity;
 }
 
@@ -178,6 +185,8 @@ export const PET_SKINS: Record<PetSkinId, { label: string; basePath: string }> =
   default: { label: '默认小鲸', basePath: '/assets' },
   'warm-assistant': { label: '暖色伪装', basePath: '/assets/skins/warm-assistant' },
   'armored-whale': { label: '紫翼伪装', basePath: '/assets/skins/armored-whale' },
+  'cyber-whale': { label: '星核机能', basePath: '/assets/skins/cyber-whale' },
+  'mecha-whale': { label: '重装机甲', basePath: '/assets/skins/mecha-whale' },
   custom: { label: '自定义图片', basePath: '' },
 };
 
@@ -264,6 +273,7 @@ export function defaultSettings(): BankSettings {
     ccSwitchDbPath: '',
     usdToCnyRate: 7.2,
     aiPetReaction: true,
+    aiAutoArmor: true,
     aiHeatSensitivity: 'standard',
   };
 }
@@ -1651,6 +1661,43 @@ export function bankAiTokenEnabled(settings?: Partial<BankSettings>): boolean {
 
 export function bankAiPetReaction(settings?: Partial<BankSettings>): boolean {
   return settings?.aiPetReaction !== false;
+}
+
+export function bankAiAutoArmor(settings?: Partial<BankSettings>): boolean {
+  return settings?.aiAutoArmor !== false;
+}
+
+/**
+ * Resolves effective pet skin & hand-drawn pose for AI burn-rate states.
+ * When `autoArmor` is enabled on everyday skins, high burn auto-equips
+ * Stage 1 (`cyber-whale` ai-busy) on sprint and Stage 2 (`mecha-whale` ai-overheat) on overheat.
+ */
+export function bankResolveAiPetVisual(
+  baseSkin: PetSkinId,
+  basePose: string,
+  heat: AiHeatLevel,
+  reactionOn: boolean,
+  autoArmorOn: boolean,
+  allowAiPose: boolean,
+): { skin: PetSkinId; pose: string } {
+  if (!reactionOn || !allowAiPose || baseSkin === 'custom') {
+    return { skin: baseSkin, pose: basePose };
+  }
+  const isEverydaySkin =
+    baseSkin === 'default' || baseSkin === 'warm-assistant' || baseSkin === 'armored-whale';
+  if (heat === 'overheat') {
+    return {
+      skin: autoArmorOn && isEverydaySkin ? 'mecha-whale' : baseSkin,
+      pose: 'ai-overheat',
+    };
+  }
+  if (heat === 'sprint') {
+    return {
+      skin: autoArmorOn && isEverydaySkin ? 'cyber-whale' : baseSkin,
+      pose: 'ai-busy',
+    };
+  }
+  return { skin: baseSkin, pose: basePose };
 }
 
 export function bankAiHeatSensitivity(settings?: Partial<BankSettings>): AiHeatSensitivity {

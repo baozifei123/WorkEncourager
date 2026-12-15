@@ -37,6 +37,7 @@ export interface PetSnapshot {
   motion?: boolean;
   pose: string;
   skin: PetSkinId;
+  baseSkin?: PetSkinId;
   customImage?: string | null;
   miniMode?: MiniMode;
   miniInfo: boolean;
@@ -87,6 +88,7 @@ const DEFAULT_SNAP: PetSnapshot = {
   motion: true,
   pose: 'working',
   skin: 'default',
+  baseSkin: 'default',
   customImage: null,
   miniMode: 'always',
   miniInfo: true,
@@ -594,7 +596,7 @@ export const PetWindow: React.FC = () => {
     void invoke('show_pet_context_menu', {
       state: {
         tracking: cur.tracking,
-        skin: cur.skin ?? 'default',
+        skin: cur.baseSkin ?? cur.skin ?? 'default',
         has_custom_skin: Boolean(cur.customImage),
         theme: cur.theme ?? 'deep',
         pet_scale: cur.petScale === 0.8 || cur.petScale === 1.25 ? cur.petScale : 1,
@@ -620,11 +622,12 @@ export const PetWindow: React.FC = () => {
 
   const isCustomSkin = snap.skin === 'custom' && !!snap.customImage;
   const activeTempPose = tempPose && tempPose.until > Date.now() ? tempPose.pose : null;
+  const isAiPose = snap.pose === 'ai-busy' || snap.pose === 'ai-overheat';
   const poseName = activeTempPose
     ? activeTempPose
     : snap.petReminder?.kind === 'rest'
       ? 'wave'
-      : blinking
+      : blinking && !isAiPose
         ? 'blink'
         : snap.pose || 'character';
 
@@ -646,29 +649,13 @@ export const PetWindow: React.FC = () => {
       !activeFortune);
   const effectiveAiHeat: AiHeatLevel = aiReactionAllowed ? rawAiHeat : 'calm';
 
-  // Periodic subtle sweat/fire spark during sustained overheat
-  useEffect(() => {
-    if (effectiveAiHeat !== 'overheat' || !motionEnabled) return;
-    let toggle = false;
-    const timer = window.setInterval(() => {
-      if (snapRef.current.motion === false) return;
-      toggle = !toggle;
-      spawnParticle(toggle ? '🔥' : '💦', 'spark', toggle ? 18 : -16);
-    }, 9500);
-    return () => window.clearInterval(timer);
-  }, [effectiveAiHeat, motionEnabled]);
-
   const petAnimClass = bouncing
     ? 'pet-bounce'
     : !motionEnabled
       ? ''
-      : effectiveAiHeat === 'overheat'
-        ? 'pet-overheat-run'
-        : effectiveAiHeat === 'sprint'
-          ? 'pet-sprint-run'
-          : effectiveAiHeat === 'warm'
-            ? 'pet-jog'
-            : 'pet-float';
+      : effectiveAiHeat === 'sprint' || effectiveAiHeat === 'overheat'
+        ? 'pet-float-active'
+        : 'pet-float';
 
   const aiHeatMeta = AI_HEAT_META[rawAiHeat] ?? AI_HEAT_META.calm;
 
@@ -929,110 +916,6 @@ export const PetWindow: React.FC = () => {
           onMouseUp={handlePetMouseUp}
           onDoubleClick={handleDoubleClick}
         >
-          {/* Comic diagonal speed lines when AI burn rate hits sprint or overheat */}
-          {motionEnabled && (effectiveAiHeat === 'sprint' || effectiveAiHeat === 'overheat') && (
-            <svg
-              width="34"
-              height="68"
-              viewBox="0 0 34 68"
-              className="pointer-events-none absolute -left-3 top-1/2 -translate-y-1/2 z-10 overflow-visible"
-              aria-hidden="true"
-            >
-              <line
-                x1="8"
-                y1="14"
-                x2="32"
-                y2="12"
-                stroke={effectiveAiHeat === 'overheat' ? '#fb923c' : '#38bdf8'}
-                strokeWidth="2"
-                strokeLinecap="round"
-                className="ai-speed-line"
-              />
-              <line
-                x1="2"
-                y1="34"
-                x2="30"
-                y2="32"
-                stroke={effectiveAiHeat === 'overheat' ? '#f59e0b' : '#7dd3fc'}
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                className="ai-speed-line"
-                style={{ animationDelay: '0.22s' }}
-              />
-              <line
-                x1="10"
-                y1="54"
-                x2="32"
-                y2="52"
-                stroke={effectiveAiHeat === 'overheat' ? '#fb7185' : '#38bdf8'}
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                className="ai-speed-line"
-                style={{ animationDelay: '0.44s' }}
-              />
-            </svg>
-          )}
-
-          {/* Subtle rising steam wisps above hair frills during overheat (hidden when hover card open) */}
-          {motionEnabled && effectiveAiHeat === 'overheat' && !showHoverSummary && (
-            <svg
-              width="40"
-              height="20"
-              viewBox="0 0 40 20"
-              className="pointer-events-none absolute top-3.5 left-1/2 -translate-x-1/2 z-20 overflow-visible"
-              aria-hidden="true"
-            >
-              <path
-                d="M12 18 C9.5 13, 14.5 9, 12 4"
-                fill="none"
-                stroke={isLight ? 'rgba(180, 83, 9, 0.52)' : 'rgba(254, 215, 170, 0.68)'}
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                className="ai-steam-rise"
-              />
-              <path
-                d="M26 19 C23.5 14, 28.5 10, 26 5"
-                fill="none"
-                stroke={isLight ? 'rgba(194, 65, 12, 0.48)' : 'rgba(253, 186, 116, 0.62)'}
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                className="ai-steam-rise"
-                style={{ animationDelay: '0.8s' }}
-              />
-            </svg>
-          )}
-
-          {/* Anime sweat droplets tucked beside temple during overheat */}
-          {effectiveAiHeat === 'overheat' && (
-            <svg
-              width="22"
-              height="28"
-              viewBox="0 0 28 36"
-              className="pointer-events-none absolute top-11 right-4 z-20 overflow-visible"
-              aria-hidden="true"
-            >
-              <g className={motionEnabled ? 'ai-sweat-drop' : ''}>
-                <path
-                  d="M12 2 C12 2 18 10 18 14 A6 6 0 0 1 6 14 C6 10 12 2 12 2 Z"
-                  fill="#38bdf8"
-                  stroke="#e0f2fe"
-                  strokeWidth="1.2"
-                />
-                <circle cx="10.2" cy="13" r="1.4" fill="#ffffff" opacity="0.85" />
-              </g>
-              {motionEnabled && (
-                <g className="ai-sweat-drop" style={{ animationDelay: '0.68s' }}>
-                  <path
-                    d="M22 8 C22 8 26 13.5 26 16.5 A4 4 0 0 1 18 16.5 C18 13.5 22 8 22 8 Z"
-                    fill="#7dd3fc"
-                    stroke="#f0f9ff"
-                    strokeWidth="1"
-                  />
-                </g>
-              )}
-            </svg>
-          )}
-
           {particles.map(item => (
             <span
               key={item.id}

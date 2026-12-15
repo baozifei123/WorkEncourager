@@ -39,6 +39,7 @@ import {
   ThemeMode,
   WorkBank,
   bankAchievements,
+  bankAiAutoArmor,
   bankAiHeatLevel,
   bankAiHeatSensitivity,
   bankAiPetReaction,
@@ -74,6 +75,7 @@ import {
   bankPetScale,
   bankProgressGlow,
   bankProgressPercent,
+  bankResolveAiPetVisual,
   bankRestReminder,
   bankSeasonProfile,
   bankSnapshotForDate,
@@ -115,7 +117,14 @@ interface LedgerReadResult {
 }
 
 const IDLE_LIMIT_MS = 60_000;
-const SKIN_ORDER: PetSkinId[] = ['default', 'warm-assistant', 'armored-whale', 'custom'];
+const SKIN_ORDER: PetSkinId[] = [
+  'default',
+  'warm-assistant',
+  'armored-whale',
+  'cyber-whale',
+  'mecha-whale',
+  'custom',
+];
 
 type TabId = 'today' | 'growth' | 'history' | 'settings';
 
@@ -292,6 +301,7 @@ export const MainPanel: React.FC = () => {
       const miniMode = bankMiniMode(currentBank.settings);
       const aiOn = bankAiTokenEnabled(currentBank.settings);
       const aiReactionOn = bankAiPetReaction(currentBank.settings);
+      const aiAutoArmorOn = bankAiAutoArmor(currentBank.settings);
       const aiSens = bankAiHeatSensitivity(currentBank.settings);
       const aiSnap = aiSnapshotRef.current;
       const aiAvailable = aiOn && Boolean(aiSnap?.available);
@@ -306,18 +316,36 @@ export const MainPanel: React.FC = () => {
           ? bankAiHeatLevel(aiSnap.last15m?.totalTokens ?? 0, aiSnap.last1h.totalTokens, aiSens)
           : 'calm';
 
-      let pose = 'character';
-      if (lockedRef.current && lockMode !== 'off') pose = 'tired';
-      else if (!trackingRef.current && !previewActive) pose = signedOffRef.current ? 'celebrate' : 'tired';
-      else if (sprintActive) pose = 'fight';
-      else if (previewActive) pose = 'sprint';
-      else if (paydayInfo.isPayday && pct < 100) pose = 'celebrate';
-      else if (overtimeMode) pose = 'sprint';
-      else if (pct >= 100) pose = 'celebrate';
-      else if (activeNow && aiReactionOn && (aiHeatLevel === 'sprint' || aiHeatLevel === 'overheat')) {
-        pose = 'sprint';
-      } else if (activeNow) pose = 'working';
-      else pose = 'wave';
+      const configuredSkin: PetSkinId = currentBank.settings.petSkin ?? 'default';
+
+      let basePose = 'character';
+      if (lockedRef.current && lockMode !== 'off') basePose = 'tired';
+      else if (!trackingRef.current) basePose = signedOffRef.current ? 'celebrate' : 'tired';
+      else if (sprintActive) basePose = 'fight';
+      else if (paydayInfo.isPayday && pct < 100) basePose = 'celebrate';
+      else if (overtimeMode) basePose = 'sprint';
+      else if (pct >= 100) basePose = 'celebrate';
+      else if (activeNow) basePose = 'working';
+      else basePose = 'wave';
+
+      const allowAiPose =
+        previewActive ||
+        (activeNow &&
+          trackingRef.current &&
+          !(lockedRef.current && lockMode !== 'off') &&
+          !sprintActive &&
+          !(paydayInfo.isPayday && !overtimeMode));
+
+      const resolvedVisual = bankResolveAiPetVisual(
+        configuredSkin,
+        basePose,
+        aiHeatLevel,
+        previewActive ? true : aiReactionOn,
+        aiAutoArmorOn,
+        allowAiPose,
+      );
+      const pose = resolvedVisual.pose;
+      const effectiveSkin = resolvedVisual.skin;
 
       let bubble = '';
       if (celebrateBubbleRef.current.until > now) {
@@ -351,7 +379,8 @@ export const MainPanel: React.FC = () => {
           locked: lockedRef.current && lockMode !== 'off',
           motion: currentBank.settings.motion !== false,
           pose,
-          skin: currentBank.settings.petSkin ?? 'default',
+          skin: effectiveSkin,
+          baseSkin: configuredSkin,
           customImage: customImageRef.current,
           miniMode,
           miniInfo: miniMode !== 'hidden',
@@ -910,6 +939,7 @@ export const MainPanel: React.FC = () => {
     aiSnapshot,
     bank.settings.aiTokenEnabled,
     bank.settings.aiPetReaction,
+    bank.settings.aiAutoArmor,
     bank.settings.aiHeatSensitivity,
     pushPetSnapshot,
   ]);
