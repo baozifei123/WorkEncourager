@@ -60,9 +60,10 @@ describe('theme & skin asset resolvers', () => {
     }
   });
 
-  it('returns ink-calibrated high-contrast bar gradients on light cream paper', () => {
-    expect(getProgressBarClass('ocean', false, true)).toContain('#2c5c7d');
-    expect(getProgressBarClass('ocean', false, false)).toContain('sky-500');
+  it('returns theme-calibrated high-contrast bar gradients across all themes', () => {
+    expect(getProgressBarClass('ocean', false, true, 'cream')).toContain('#d99536');
+    expect(getProgressBarClass('ocean', false, false, 'glass')).toContain('#38d3f2');
+    expect(getProgressBarClass('ocean', false, false, 'deep')).toContain('#38bdf8');
     expect(getSeasonBarClass('silver', true)).toContain('#5f6f82');
     expect(getSeasonBarClass('silver', false)).toContain('slate-300');
   });

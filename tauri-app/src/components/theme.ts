@@ -162,9 +162,20 @@ export function getProgressBarClass(
   glowId: ProgressGlowId | undefined,
   isOvertime: boolean,
   isLight: boolean,
+  theme?: ThemeMode,
 ): string {
   const id: ProgressGlowId = glowId && glowId in PROGRESS_GLOWS ? glowId : 'ocean';
   if (!isLight) {
+    if (id === 'ocean') {
+      if (theme === 'glass') {
+        return isOvertime
+          ? 'bg-gradient-to-r from-[#a78bfa] via-[#e879f9] to-[#fb7185]'
+          : 'bg-gradient-to-r from-[#38d3f2] via-[#34d399] to-[#6ee7b7]';
+      }
+      return isOvertime
+        ? 'bg-gradient-to-r from-[#f59e0b] via-[#ec7b54] to-[#fb7185]'
+        : 'bg-gradient-to-r from-[#38bdf8] via-[#67b7dc] to-[#eab665]';
+    }
     const spec = PROGRESS_GLOWS[id];
     return isOvertime ? spec.overtimeBarClass : spec.normalBarClass;
   }
@@ -185,8 +196,8 @@ export function getProgressBarClass(
       : 'bg-gradient-to-r from-[#c77420] via-[#c65430] to-[#b5372b]';
   }
   return isOvertime
-    ? 'bg-gradient-to-r from-[#c97622] via-[#c75833] to-[#b5372b]'
-    : 'bg-gradient-to-r from-[#2c5c7d] via-[#3e7d9f] to-[#c48124]';
+    ? 'bg-gradient-to-r from-[#b5372b] via-[#cc6235] to-[#e0a458]'
+    : 'bg-gradient-to-r from-[#d99536] via-[#cf6f32] to-[#b9442e]';
 }
 
 export function getSeasonBarClass(tierId: SeasonTierId, isLight: boolean): string {
@@ -287,9 +298,9 @@ export function getThemeTokens(theme: ThemeMode): ThemeTokens {
       dashedDivider: 'border-[#d6c8b2]',
       subtleBg: 'bg-[#f1e9db]/90',
       navBg: 'bg-[#f3ece0]/95',
-      trackBg: 'bg-[#e4d9c6]',
-      barNormal: 'bg-gradient-to-r from-[#2e5d7d] via-[#407d9e] to-[#c9872b]',
-      barOvertime: 'bg-gradient-to-r from-[#c97622] via-[#c75833] to-[#b5372b]',
+      trackBg: 'bg-[#e0d2bc] shadow-[inset_0_1px_2px_rgba(74,57,38,0.18)] ring-1 ring-inset ring-[#cbb99e]/55',
+      barNormal: 'bg-gradient-to-r from-[#d99536] via-[#cf6f32] to-[#b9442e]',
+      barOvertime: 'bg-gradient-to-r from-[#b5372b] via-[#cc6235] to-[#e0a458]',
       barIdle: 'bg-[#b5a998]',
       barGoal: 'bg-gradient-to-r from-[#2f7d57] to-[#c9872b]',
       chartBar: 'bg-gradient-to-t from-[#346484]/85 to-[#5490b3]/90',
@@ -338,9 +349,9 @@ export function getThemeTokens(theme: ThemeMode): ThemeTokens {
       dashedDivider: 'border-white/[0.18]',
       subtleBg: 'bg-white/[0.07]',
       navBg: 'bg-slate-950/35 backdrop-blur-md',
-      trackBg: 'bg-white/[0.14]',
-      barNormal: 'bg-gradient-to-r from-sky-400 via-cyan-300 to-amber-300',
-      barOvertime: 'bg-gradient-to-r from-amber-400 via-orange-400 to-rose-400',
+      trackBg: 'bg-slate-950/38 shadow-[inset_0_1px_2px_rgba(2,6,23,0.48)] ring-1 ring-inset ring-white/[0.14]',
+      barNormal: 'bg-gradient-to-r from-[#38d3f2] via-[#34d399] to-[#6ee7b7]',
+      barOvertime: 'bg-gradient-to-r from-[#a78bfa] via-[#e879f9] to-[#fb7185]',
       barIdle: 'bg-slate-400/50',
       barGoal: 'bg-gradient-to-r from-emerald-400 to-amber-300',
       chartBar: 'bg-gradient-to-t from-sky-500/75 to-cyan-300/90',
@@ -389,9 +400,9 @@ export function getThemeTokens(theme: ThemeMode): ThemeTokens {
     dashedDivider: 'border-[#2e4466]',
     subtleBg: 'bg-[#0c1524]/78',
     navBg: 'bg-[#0f1a2d]/95',
-    trackBg: 'bg-[#243652]/80',
-    barNormal: 'bg-gradient-to-r from-[#367cb0] via-[#4ea4cc] to-[#eab665]',
-    barOvertime: 'bg-gradient-to-r from-[#eab665] via-[#e48648] to-[#de5f53]',
+    trackBg: 'bg-[#0b1322]/90 shadow-[inset_0_1px_2px_rgba(0,0,0,0.55)] ring-1 ring-inset ring-[#354f75]/55',
+    barNormal: 'bg-gradient-to-r from-[#38bdf8] via-[#67b7dc] to-[#eab665]',
+    barOvertime: 'bg-gradient-to-r from-[#f59e0b] via-[#ec7b54] to-[#fb7185]',
     barIdle: 'bg-[#5a6c87]',
     barGoal: 'bg-gradient-to-r from-[#34b37e] to-[#eab665]',
     chartBar: 'bg-gradient-to-t from-[#2c6490]/85 to-[#5aa8d2]/95',

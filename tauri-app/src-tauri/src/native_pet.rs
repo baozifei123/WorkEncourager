@@ -19,12 +19,12 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES,
-    D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
-    D2D1_FEATURE_LEVEL_DEFAULT, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_RENDER_TARGET_PROPERTIES,
-    D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT,
-    D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+    D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, DWRITE_FACTORY_TYPE_SHARED,
@@ -412,13 +412,40 @@ fn palette_for_theme(theme: &str) -> ThemePalette {
     }
 }
 
-fn glow_colors(glow: &str, overtime: bool) -> (D2D1_COLOR_F, D2D1_COLOR_F) {
+fn glow_colors(glow: &str, theme: &str, overtime: bool) -> (D2D1_COLOR_F, D2D1_COLOR_F) {
     match glow {
-        "aurora" => (rgba(16, 185, 129, 1.0), rgba(103, 232, 249, 1.0)),
-        "nebula" => (rgba(129, 140, 248, 1.0), rgba(232, 121, 249, 1.0)),
-        "crimson" => (rgba(251, 191, 36, 1.0), rgba(244, 63, 94, 1.0)),
-        _ if overtime => (rgba(245, 158, 11, 1.0), rgba(251, 113, 133, 1.0)),
-        _ => (rgba(14, 165, 233, 1.0), rgba(251, 191, 36, 1.0)),
+        "aurora" => {
+            if theme == "cream" {
+                (rgba(29, 115, 86, 1.0), rgba(59, 145, 168, 1.0))
+            } else {
+                (rgba(16, 185, 129, 1.0), rgba(103, 232, 249, 1.0))
+            }
+        }
+        "nebula" => {
+            if theme == "cream" {
+                (rgba(78, 72, 156, 1.0), rgba(173, 77, 133, 1.0))
+            } else {
+                (rgba(129, 140, 248, 1.0), rgba(232, 121, 249, 1.0))
+            }
+        }
+        "crimson" => {
+            if theme == "cream" {
+                (rgba(205, 118, 32, 1.0), rgba(181, 55, 43, 1.0))
+            } else {
+                (rgba(251, 191, 36, 1.0), rgba(244, 63, 94, 1.0))
+            }
+        }
+        _ => match (theme, overtime) {
+            // 围裙纸：温润琥珀金 → 印泥朱红（加班：朱红 → 鎏金）
+            ("cream", false) => (rgba(217, 149, 54, 1.0), rgba(200, 75, 49, 1.0)),
+            ("cream", true) => (rgba(181, 55, 43, 1.0), rgba(224, 164, 88, 1.0)),
+            // 海雾玻璃：冰川青 → 极光碧（加班：霞紫 → 珊瑚粉）
+            ("glass", false) => (rgba(56, 211, 242, 1.0), rgba(52, 211, 153, 1.0)),
+            ("glass", true) => (rgba(167, 139, 250, 1.0), rgba(251, 113, 133, 1.0)),
+            // 深海存折：深海蓝 → 香槟金（加班：暖琥珀 → 珊瑚红）
+            (_, false) => (rgba(56, 189, 248, 1.0), rgba(234, 182, 101, 1.0)),
+            (_, true) => (rgba(245, 158, 11, 1.0), rgba(251, 113, 133, 1.0)),
+        },
     }
 }
 
@@ -463,12 +490,15 @@ struct PetWindowCtx {
     mouse_log_x: f32,
     mouse_log_y: f32,
 
-    // Pose cross-fade & armor transform bloom
+    // Pose cross-fade, armor transform bloom & milestone progress shimmer sweep
     curr_sprite_key: String,
     prev_sprite_key: Option<String>,
     fade_t: f32,
     last_skin_id: String,
     morph_t: f32, // 0..1 when transforming between skins
+    bar_sweep_t: f32, // 0..1 one-shot shimmer sweep on 25/50/75/100% milestone
+    last_bar_quartile: u32,
+    last_bar_overtime: bool,
 
     // Natural eye blink
     next_blink_at: Instant,
@@ -682,6 +712,13 @@ impl PetWindowCtx {
         let last_ai_overheat_seq = state.ai_overheat_event.as_ref().map(|e| e.seq).unwrap_or(0);
         let last_exp_whole = state.exp_whole_count;
         let last_on_top = state.on_top;
+        let init_bar_pct = if state.overtime {
+            state.level_progress.min(100)
+        } else {
+            state.progress.min(100)
+        };
+        let last_bar_quartile = init_bar_pct / 25;
+        let last_bar_overtime = state.overtime;
 
         let mut ctx = Self {
             hwnd,
@@ -722,6 +759,9 @@ impl PetWindowCtx {
             fade_t: 1.0,
             last_skin_id,
             morph_t: 1.0,
+            bar_sweep_t: 1.0,
+            last_bar_quartile,
+            last_bar_overtime,
             next_blink_at: Instant::now() + std::time::Duration::from_secs(5),
             blink_until: None,
             tilt_deg: 0.0,
@@ -944,7 +984,28 @@ impl PetWindowCtx {
                     Instant::now() + std::time::Duration::from_secs(5),
                 ));
                 self.squash_vel += 6.0;
+                if next.motion {
+                    self.bar_sweep_t = 0.0;
+                }
             }
+        }
+        // One-shot calm shimmer sweep when crossing 25/50/75/100% or switching into overtime
+        {
+            let next_bar_pct = if next.overtime {
+                next.level_progress.min(100)
+            } else {
+                next.progress.min(100)
+            };
+            let next_quartile = next_bar_pct / 25;
+            if next.motion
+                && ((!self.last_bar_overtime && next.overtime)
+                    || (next.overtime == self.last_bar_overtime
+                        && next_quartile > self.last_bar_quartile))
+            {
+                self.bar_sweep_t = 0.0;
+            }
+            self.last_bar_quartile = next_quartile;
+            self.last_bar_overtime = next.overtime;
         }
         if let Some(am) = &next.ai_milestone_event {
             if am.seq > self.last_ai_milestone_seq {
@@ -1135,6 +1196,7 @@ impl PetWindowCtx {
         self.dragging
             || self.fade_t < 1.0
             || self.morph_t < 1.0
+            || self.bar_sweep_t < 1.0
             || !self.particles.is_empty()
             || self.tilt_deg.abs() > 0.08
             || self.tilt_vel.abs() > 0.08
@@ -1250,6 +1312,11 @@ impl PetWindowCtx {
         // Armor transform bloom (380ms)
         if self.morph_t < 1.0 {
             self.morph_t = (self.morph_t + dt / 0.38).min(1.0);
+        }
+
+        // One-shot milestone progress shimmer sweep (850ms)
+        if self.bar_sweep_t < 1.0 {
+            self.bar_sweep_t = (self.bar_sweep_t + dt / 0.85).min(1.0);
         }
 
         // Hover fade
@@ -1368,7 +1435,7 @@ impl PetWindowCtx {
                 "hover" => self.hover_t > 0.02,
                 _ => false,
             };
-            let pill_h = 28.0_f32;
+            let pill_h = 30.0_f32;
             let pill_y = log_h - pill_h - 6.0;
             let whale_bottom = if mini_visible { pill_y - 4.0 } else { log_h - 10.0 };
             let whale_h = 186.0 * scale;
@@ -1736,11 +1803,363 @@ impl PetWindowCtx {
         if let Ok(br) = self.rt.CreateSolidColorBrush(&bg, None) {
             self.rt.FillRoundedRectangle(&rr, &br);
         }
+
+        // Compute progress target: today's planned hours before 100%, seamless career level-up EXP progress in overtime
+        let is_light = self.state.theme == "cream";
+        let bar_pct = if self.state.overtime {
+            self.state.level_progress.min(100)
+        } else {
+            self.state.progress.min(100)
+        };
+        let frac = if self.state.overtime {
+            (bar_pct as f32 / 100.0).max(0.03)
+        } else {
+            bar_pct as f32 / 100.0
+        };
+        let fill_w = (w * frac).clamp(0.0, w);
+        let bar_active = self.state.tracking && !self.state.locked;
+        let active_mul = if bar_active { 1.0_f32 } else { 0.58_f32 };
+        let (c0_raw, c1_raw) =
+            glow_colors(&self.state.progress_glow, &self.state.theme, self.state.overtime);
+
+        let rail_h = 3.8_f32;
+        let rail_top = y + h - rail_h;
+
+        // 1. Soft liquid water-film background fill (zero offscreen layer allocation via axis clip + rounded rect!)
+        if fill_w > 1.0 {
+            let low_a = if is_light { 0.06 } else { 0.08 } * alpha * active_mul;
+            let high_a = if is_light { 0.17 } else { 0.22 } * alpha * active_mul;
+            let mut lc0 = c0_raw;
+            lc0.a = low_a;
+            let mut lc1 = c1_raw;
+            lc1.a = high_a;
+            let stops = [
+                D2D1_GRADIENT_STOP {
+                    position: 0.0,
+                    color: lc0,
+                },
+                D2D1_GRADIENT_STOP {
+                    position: 1.0,
+                    color: lc1,
+                },
+            ];
+            if let Ok(sc) = self.rt.CreateGradientStopCollection(
+                &stops,
+                windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
+            ) {
+                let lg_props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: Vector2 { X: x, Y: y },
+                    endPoint: Vector2 {
+                        X: x + fill_w.max(12.0),
+                        Y: y,
+                    },
+                };
+                if let Ok(lg) = self.rt.CreateLinearGradientBrush(&lg_props, None, &sc) {
+                    let clip = D2D_RECT_F {
+                        left: x,
+                        top: y,
+                        right: x + fill_w,
+                        bottom: rail_top + 0.5,
+                    };
+                    self.rt
+                        .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                    self.rt.FillRoundedRectangle(&rr, &lg);
+                    self.rt.PopAxisAlignedClip();
+                }
+            }
+
+            // Delicate 1px vertical liquid-surface highlight at the leading edge (fades out at top & bottom)
+            if fill_w > 10.0 && fill_w < w - 8.0 {
+                let edge_x = x + fill_w - 0.5;
+                let mut e_zero = c1_raw;
+                e_zero.a = 0.0;
+                let e_mid = if is_light {
+                    D2D1_COLOR_F {
+                        r: c1_raw.r,
+                        g: c1_raw.g,
+                        b: c1_raw.b,
+                        a: 0.36 * alpha * active_mul,
+                    }
+                } else {
+                    D2D1_COLOR_F {
+                        r: (c1_raw.r + 0.35).min(1.0),
+                        g: (c1_raw.g + 0.35).min(1.0),
+                        b: (c1_raw.b + 0.35).min(1.0),
+                        a: 0.44 * alpha * active_mul,
+                    }
+                };
+                let e_stops = [
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: e_zero,
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 0.5,
+                        color: e_mid,
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: e_zero,
+                    },
+                ];
+                if let Ok(sc) = self.rt.CreateGradientStopCollection(
+                    &e_stops,
+                    windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                    windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
+                ) {
+                    let lg_props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                        startPoint: Vector2 {
+                            X: edge_x,
+                            Y: y + 2.5,
+                        },
+                        endPoint: Vector2 {
+                            X: edge_x,
+                            Y: rail_top - 0.5,
+                        },
+                    };
+                    if let Ok(lg) = self.rt.CreateLinearGradientBrush(&lg_props, None, &sc) {
+                        self.rt.FillRectangle(
+                            &D2D_RECT_F {
+                                left: edge_x - 0.5,
+                                top: y + 2.5,
+                                right: edge_x + 0.5,
+                                bottom: rail_top - 0.5,
+                            },
+                            &lg,
+                        );
+                    }
+                }
+            }
+        }
+
+        // 2. Flush 3.8px recessed inset bottom trough + gradient bar + milestone ticks + soft head bloom
+        {
+            let trough_clip = D2D_RECT_F {
+                left: x,
+                top: rail_top,
+                right: x + w,
+                bottom: y + h,
+            };
+            self.rt
+                .PushAxisAlignedClip(&trough_clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+
+            let trough_c = if is_light {
+                rgba(120, 92, 62, 0.19 * alpha)
+            } else {
+                rgba(2, 6, 23, 0.46 * alpha)
+            };
+            if let Ok(tr_br) = self.rt.CreateSolidColorBrush(&trough_c, None) {
+                self.rt.FillRoundedRectangle(&rr, &tr_br);
+            }
+
+            // Subtle top inset shadow lip inside trough
+            let lip_c = if is_light {
+                rgba(104, 78, 50, 0.16 * alpha)
+            } else {
+                rgba(0, 0, 0, 0.28 * alpha)
+            };
+            if let Ok(lip_br) = self.rt.CreateSolidColorBrush(&lip_c, None) {
+                self.rt.FillRectangle(
+                    &D2D_RECT_F {
+                        left: x + 2.0,
+                        top: rail_top,
+                        right: x + w - 2.0,
+                        bottom: rail_top + 0.75,
+                    },
+                    &lip_br,
+                );
+            }
+
+            // Filled progress bar matched to the pill's rounded bottom corners
+            if fill_w > 1.0 {
+                let mut bc0 = c0_raw;
+                let mut bc1 = c1_raw;
+                bc0.a = alpha * (if bar_active { 1.0 } else { 0.62 });
+                bc1.a = alpha * (if bar_active { 1.0 } else { 0.62 });
+                let stops = [
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: bc0,
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: bc1,
+                    },
+                ];
+                if let Ok(sc) = self.rt.CreateGradientStopCollection(
+                    &stops,
+                    windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                    windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
+                ) {
+                    let lg_props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                        startPoint: Vector2 { X: x, Y: rail_top },
+                        endPoint: Vector2 {
+                            X: x + w,
+                            Y: rail_top,
+                        },
+                    };
+                    if let Ok(lg) = self.rt.CreateLinearGradientBrush(&lg_props, None, &sc) {
+                        let fill_clip = D2D_RECT_F {
+                            left: x,
+                            top: rail_top,
+                            right: x + fill_w,
+                            bottom: y + h,
+                        };
+                        self.rt
+                            .PushAxisAlignedClip(&fill_clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+                        self.rt.FillRoundedRectangle(&rr, &lg);
+
+                        // One-shot calm shimmer sweep on 25/50/75/100% milestone or level-up
+                        if self.bar_sweep_t < 1.0 {
+                            let sweep_cx = x - 24.0 + (fill_w + 48.0) * self.bar_sweep_t;
+                            let sw_stops = [
+                                D2D1_GRADIENT_STOP {
+                                    position: 0.0,
+                                    color: rgba(255, 255, 255, 0.0),
+                                },
+                                D2D1_GRADIENT_STOP {
+                                    position: 0.5,
+                                    color: rgba(255, 255, 255, 0.72 * alpha),
+                                },
+                                D2D1_GRADIENT_STOP {
+                                    position: 1.0,
+                                    color: rgba(255, 255, 255, 0.0),
+                                },
+                            ];
+                            if let Ok(sw_sc) = self.rt.CreateGradientStopCollection(
+                                &sw_stops,
+                                windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                                windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
+                            ) {
+                                let sw_props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                                    startPoint: Vector2 {
+                                        X: sweep_cx - 22.0,
+                                        Y: rail_top,
+                                    },
+                                    endPoint: Vector2 {
+                                        X: sweep_cx + 22.0,
+                                        Y: rail_top,
+                                    },
+                                };
+                                if let Ok(sw_lg) =
+                                    self.rt.CreateLinearGradientBrush(&sw_props, None, &sw_sc)
+                                {
+                                    self.rt.FillRectangle(
+                                        &D2D_RECT_F {
+                                            left: sweep_cx - 22.0,
+                                            top: rail_top,
+                                            right: sweep_cx + 22.0,
+                                            bottom: y + h,
+                                        },
+                                        &sw_lg,
+                                    );
+                                }
+                            }
+                        }
+
+                        self.rt.PopAxisAlignedClip();
+                    }
+                }
+            }
+
+            // Soft radial bloom glow at the leading progress head (never a harsh solid dot)
+            if fill_w > 3.5 && fill_w < w - 2.5 && bar_active {
+                let head_x = x + fill_w;
+                let head_y = rail_top + rail_h * 0.5;
+                let h_center = if is_light {
+                    D2D1_COLOR_F {
+                        r: 1.0,
+                        g: 0.98,
+                        b: 0.92,
+                        a: 0.80 * alpha,
+                    }
+                } else {
+                    D2D1_COLOR_F {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.85 * alpha,
+                    }
+                };
+                let mut h_mid = c1_raw;
+                h_mid.a = 0.45 * alpha;
+                let mut h_edge = c1_raw;
+                h_edge.a = 0.0;
+                let h_stops = [
+                    D2D1_GRADIENT_STOP {
+                        position: 0.0,
+                        color: h_center,
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 0.45,
+                        color: h_mid,
+                    },
+                    D2D1_GRADIENT_STOP {
+                        position: 1.0,
+                        color: h_edge,
+                    },
+                ];
+                if let Ok(h_sc) = self.rt.CreateGradientStopCollection(
+                    &h_stops,
+                    windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
+                    windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
+                ) {
+                    let rg_props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
+                        center: Vector2 {
+                            X: head_x,
+                            Y: head_y,
+                        },
+                        gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
+                        radiusX: 7.5,
+                        radiusY: 3.8,
+                    };
+                    if let Ok(rg) = self.rt.CreateRadialGradientBrush(&rg_props, None, &h_sc) {
+                        self.rt.FillEllipse(
+                            &D2D1_ELLIPSE {
+                                point: rg_props.center,
+                                radiusX: 7.5,
+                                radiusY: 3.8,
+                            },
+                            &rg,
+                        );
+                    }
+                }
+            }
+
+            // Subtle 25% / 50% / 75% micro-ticks (dim before reached, softly illuminated once passed)
+            for mark in [25u32, 50, 75] {
+                let tx = x + w * (mark as f32 / 100.0);
+                let passed = bar_pct >= mark;
+                let tick_c = match (is_light, passed) {
+                    (true, true) => rgba(255, 250, 240, 0.72 * alpha),
+                    (true, false) => rgba(110, 86, 58, 0.28 * alpha),
+                    (false, true) => rgba(255, 255, 255, 0.58 * alpha),
+                    (false, false) => rgba(203, 213, 225, 0.22 * alpha),
+                };
+                if let Ok(tk_br) = self.rt.CreateSolidColorBrush(&tick_c, None) {
+                    self.rt.FillRectangle(
+                        &D2D_RECT_F {
+                            left: tx - 0.5,
+                            top: rail_top + 0.6,
+                            right: tx + 0.5,
+                            bottom: y + h - 0.4,
+                        },
+                        &tk_br,
+                    );
+                }
+            }
+
+            self.rt.PopAxisAlignedClip();
+        }
+
+        // 3. Crisp outer pill border drawn on top of clipped fills
         if let Ok(br) = self.rt.CreateSolidColorBrush(&border, None) {
             self.rt.DrawRoundedRectangle(&rr, &br, 1.0, None);
         }
 
-        // Status dot
+        // 4. Status dot (vertically centered in the upper text band above the bottom trough)
+        let text_band_mid_y = y + (h - rail_h) * 0.5;
         let dot_color = if self.state.locked {
             rgba(148, 163, 184, alpha)
         } else if !self.state.tracking {
@@ -1757,16 +2176,16 @@ impl PetWindowCtx {
                 &D2D1_ELLIPSE {
                     point: Vector2 {
                         X: x + 11.0,
-                        Y: y + h * 0.46,
+                        Y: text_band_mid_y,
                     },
-                    radiusX: 3.3,
-                    radiusY: 3.3,
+                    radiusX: 3.2,
+                    radiusY: 3.2,
                 },
                 &br,
             );
         }
 
-        // Left half text: live salary before 100%, seamlessly switches to live 2-decimal EXP once salary caps in overtime!
+        // 5. Left half text: live salary before 100%, seamlessly switches to live 2-decimal EXP once salary caps in overtime
         let left_txt = if self.state.overtime {
             let exp_num = self
                 .state
@@ -1782,9 +2201,9 @@ impl PetWindowCtx {
         if let Ok(br) = self.rt.CreateSolidColorBrush(&main_c, None) {
             let money_rect = D2D_RECT_F {
                 left: x + 19.0,
-                top: y + 1.0,
+                top: y + 0.5,
                 right: x + w * 0.58,
-                bottom: y + h - 4.0,
+                bottom: rail_top,
             };
             let wide: Vec<u16> = left_txt.encode_utf16().collect();
             self.rt.DrawText(
@@ -1797,34 +2216,35 @@ impl PetWindowCtx {
             );
         }
 
-        // Right half text: sprint countdown, or AI Token telemetry (always preserved in overtime!), or progress%
+        // 6. Right half text: spacious single-focus telemetry (progress is read visually from the liquid capsule + bottom rail)
         let heat_icon = match self.state.ai_heat_level.as_str() {
             "overheat" => "🔥",
             "sprint" => "⚡",
             "warm" => "✦",
             _ => "",
         };
+        let has_ai_today = !self.state.ai_today_text.is_empty() && self.state.ai_today_text != "0";
         let right_txt = if self.state.sprint_active {
             format!("⏱ {}", self.state.sprint_remaining_text)
-        } else if !self.state.ai_today_text.is_empty() {
+        } else if has_ai_today {
             if !heat_icon.is_empty() {
                 format!("{heat_icon} {}", self.state.ai_today_text)
-            } else if self.state.overtime {
-                self.state.ai_today_text.clone()
             } else {
-                format!("{}% · {}", self.state.progress, self.state.ai_today_text)
+                self.state.ai_today_text.clone()
             }
+        } else if self.state.overtime {
+            format!("Lv.{} · {}%", self.state.level, bar_pct)
         } else {
-            format!("{}%", self.state.progress)
+            format!("{bar_pct}%")
         };
         let mut sub_c = palette.text_accent;
         sub_c.a *= alpha;
         if let Ok(br) = self.rt.CreateSolidColorBrush(&sub_c, None) {
             let r_rect = D2D_RECT_F {
                 left: x + w * 0.48,
-                top: y + 1.0,
+                top: y + 0.5,
                 right: x + w - 9.0,
-                bottom: y + h - 4.0,
+                bottom: rail_top,
             };
             let wide: Vec<u16> = right_txt.encode_utf16().collect();
             self.rt.DrawText(
@@ -1835,73 +2255,6 @@ impl PetWindowCtx {
                 D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
                 windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
             );
-        }
-
-        // 2px unlocked progress glow hairline along bottom
-        let track_x = x + 10.0;
-        let track_w = (w - 20.0).max(10.0);
-        let track_y = y + h - 4.5;
-        let fill_w = track_w * (self.state.progress.min(100) as f32 / 100.0);
-        if let Ok(tr_br) = self.rt.CreateSolidColorBrush(&rgba(148, 163, 184, 0.22 * alpha), None) {
-            self.rt.FillRoundedRectangle(
-                &D2D1_ROUNDED_RECT {
-                    rect: D2D_RECT_F {
-                        left: track_x,
-                        top: track_y,
-                        right: track_x + track_w,
-                        bottom: track_y + 2.2,
-                    },
-                    radiusX: 1.1,
-                    radiusY: 1.1,
-                },
-                &tr_br,
-            );
-        }
-        if fill_w > 1.0 {
-            let (mut c0, mut c1) = glow_colors(&self.state.progress_glow, self.state.overtime);
-            c0.a *= alpha;
-            c1.a *= alpha;
-            let stops = [
-                D2D1_GRADIENT_STOP {
-                    position: 0.0,
-                    color: c0,
-                },
-                D2D1_GRADIENT_STOP {
-                    position: 1.0,
-                    color: c1,
-                },
-            ];
-            if let Ok(sc) = self.rt.CreateGradientStopCollection(
-                &stops,
-                windows::Win32::Graphics::Direct2D::D2D1_GAMMA_2_2,
-                windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
-            ) {
-                let lg_props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: Vector2 {
-                        X: track_x,
-                        Y: track_y,
-                    },
-                    endPoint: Vector2 {
-                        X: track_x + fill_w,
-                        Y: track_y,
-                    },
-                };
-                if let Ok(lg) = self.rt.CreateLinearGradientBrush(&lg_props, None, &sc) {
-                    self.rt.FillRoundedRectangle(
-                        &D2D1_ROUNDED_RECT {
-                            rect: D2D_RECT_F {
-                                left: track_x,
-                                top: track_y,
-                                right: track_x + fill_w,
-                                bottom: track_y + 2.2,
-                            },
-                            radiusX: 1.1,
-                            radiusY: 1.1,
-                        },
-                        &lg,
-                    );
-                }
-            }
         }
 
         // Two clickable zones on pill
@@ -2021,10 +2374,21 @@ impl PetWindowCtx {
             "Lv.{} {} · {}",
             self.state.level, self.state.level_title, self.state.season_tier_name
         );
-        let line2 = format!(
-            "活跃 {} · {}",
-            self.state.active_text, self.state.countdown_text
-        );
+        let line2 = if self.state.overtime {
+            format!(
+                "加班 {} · 距 Lv.{} {}%",
+                self.state.overtime_text,
+                self.state.next_level,
+                self.state.level_progress.min(100)
+            )
+        } else {
+            format!(
+                "活跃 {} ({}%) · {}",
+                self.state.active_text,
+                self.state.progress.min(100),
+                self.state.countdown_text
+            )
+        };
         let line3 = if !self.state.payday_text.is_empty() {
             format!("{} · {}", self.state.today_exp_text, self.state.payday_text)
         } else {

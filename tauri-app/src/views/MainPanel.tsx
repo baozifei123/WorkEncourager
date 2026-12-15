@@ -610,8 +610,8 @@ export const MainPanel: React.FC = () => {
   const mainBarActive = tracking && isActive && !(isLocked && bankLockMode(bank.settings) !== 'off');
   const countdownText = formatEndCountdown(bank.settings.endTime, tracking);
   const manualEntries = todayDay.manualEntries ?? [];
-  const normalProgressClass = getProgressBarClass(progressGlow, false, themeClasses.isLight);
-  const overtimeProgressClass = getProgressBarClass(progressGlow, true, themeClasses.isLight);
+  const normalProgressClass = getProgressBarClass(progressGlow, false, themeClasses.isLight, theme);
+  const overtimeProgressClass = getProgressBarClass(progressGlow, true, themeClasses.isLight, theme);
   const formattedHeroMoney = bankFormatMoney(todayEarned, 4, maskMode);
   const heroMoneyParts = useMemo(() => {
     const m = /^(¥)\s+(.+\.\d{2})(\d{2})$/.exec(formattedHeroMoney);
@@ -859,19 +859,28 @@ export const MainPanel: React.FC = () => {
                     <span className="font-ledger-mono font-semibold">{todayPct.toFixed(1)}%</span>
                   </div>
                   <div
-                    className={`relative h-2 rounded-full overflow-hidden ${themeClasses.trackBg} ${
+                    className={`relative h-2.5 rounded-full overflow-hidden ${themeClasses.trackBg} ${
                       barSparkle && motionEnabled ? 'progress-sparkle' : ''
                     }`}
                   >
-                    {[25, 50, 75].map(mark => (
-                      <span
-                        key={mark}
-                        className={`pointer-events-none absolute top-0 bottom-0 w-[1px] z-10 ${
-                          themeClasses.isLight ? 'bg-white/65' : 'bg-white/15'
-                        }`}
-                        style={{ left: `${mark}%` }}
-                      />
-                    ))}
+                    {[25, 50, 75].map(mark => {
+                      const passed = todayPct >= mark;
+                      return (
+                        <span
+                          key={mark}
+                          className={`pointer-events-none absolute top-[1px] bottom-[1px] w-[1px] z-10 transition-colors ${
+                            passed
+                              ? themeClasses.isLight
+                                ? 'bg-[#fffaf0]/80'
+                                : 'bg-white/60'
+                              : themeClasses.isLight
+                                ? 'bg-[#8a7254]/30'
+                                : 'bg-white/18'
+                          }`}
+                          style={{ left: `${mark}%` }}
+                        />
+                      );
+                    })}
                     <div
                       className={`relative h-full rounded-full transition-all duration-500 ${
                         overtimeModeNow
@@ -885,7 +894,11 @@ export const MainPanel: React.FC = () => {
                           : ''
                       }`}
                       style={{ width: `${todayPct}%` }}
-                    />
+                    >
+                      {mainBarActive && todayPct > 2 && todayPct < 99.5 && (
+                        <span className="pointer-events-none absolute right-0 top-0 bottom-0 w-3 rounded-r-full bg-gradient-to-l from-white/75 via-white/30 to-transparent" />
+                      )}
+                    </div>
                   </div>
                 </div>
 
@@ -903,13 +916,35 @@ export const MainPanel: React.FC = () => {
                         +{todayExpNow.toFixed(2)} EXP
                       </span>
                     </div>
-                    <div className={`relative h-1.5 rounded-full overflow-hidden ${themeClasses.trackBg}`}>
+                    <div className={`relative h-2 rounded-full overflow-hidden ${themeClasses.trackBg}`}>
+                      {[25, 50, 75].map(mark => {
+                        const passed = career.percent >= mark;
+                        return (
+                          <span
+                            key={mark}
+                            className={`pointer-events-none absolute top-[1px] bottom-[1px] w-[1px] z-10 ${
+                              passed
+                                ? themeClasses.isLight
+                                  ? 'bg-[#fffaf0]/80'
+                                  : 'bg-white/60'
+                                : themeClasses.isLight
+                                  ? 'bg-[#8a7254]/28'
+                                  : 'bg-white/18'
+                            }`}
+                            style={{ left: `${mark}%` }}
+                          />
+                        );
+                      })}
                       <div
                         className={`relative h-full rounded-full transition-all duration-500 ${overtimeProgressClass} ${
                           motionEnabled && mainBarActive ? 'progress-shimmer progress-overtime-pulse' : ''
                         }`}
                         style={{ width: `${Math.max(3, career.percent)}%` }}
-                      />
+                      >
+                        {mainBarActive && career.percent > 3 && career.percent < 99.5 && (
+                          <span className="pointer-events-none absolute right-0 top-0 bottom-0 w-2.5 rounded-r-full bg-gradient-to-l from-white/75 via-white/30 to-transparent" />
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center justify-between text-[10px] opacity-90">
                       <span>
