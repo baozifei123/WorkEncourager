@@ -498,6 +498,19 @@ export function bankPlanHours(settings: BankSettings, date: string): number {
   return bankWeekHours(settings)[new Date(y, m - 1, d).getDay()];
 }
 
+export function bankAutoPaidDaysForMonth(settings: BankSettings, monthKey: string): number {
+  if (!bankValidMonth(monthKey)) return 21.75;
+  const year = Number(monthKey.substring(0, 4));
+  const month = Number(monthKey.substring(5, 7));
+  const daysInMonth = new Date(year, month, 0).getDate();
+  let count = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dk = `${monthKey}-${d < 10 ? '0' : ''}${d}`;
+    if (bankPlanHours(settings, dk) > 0) count++;
+  }
+  return count > 0 ? count : 21.75;
+}
+
 export function bankSnapshotForDate(
   settings: BankSettings,
   date: string,
@@ -511,10 +524,11 @@ export function bankSnapshotForDate(
     };
   }
   const monthKey = date.substring(0, 7);
-  const paid = settings.paidDaysByMonth?.[monthKey];
-  if (typeof paid !== 'number' || !Number.isFinite(paid) || paid < 0.01 || paid > 31) {
-    return null;
-  }
+  const explicitPaid = settings.paidDaysByMonth?.[monthKey];
+  const paid =
+    typeof explicitPaid === 'number' && Number.isFinite(explicitPaid) && explicitPaid >= 0.01 && explicitPaid <= 31
+      ? explicitPaid
+      : bankAutoPaidDaysForMonth(settings, monthKey);
   const hours = bankPlanHours(settings, date);
   const daily = settings.salary / paid;
   return {
@@ -569,6 +583,83 @@ export function bankFormatDuration(seconds: number): string {
   const sec = s % 60;
   const pad = (n: number) => (n < 10 ? `0${n}` : `${n}`);
   return `${pad(h)}:${pad(m)}:${pad(sec)}`;
+}
+
+export interface RecentEffectiveRate {
+  windowDays: number;
+  activeDays: number;
+  totalActiveSeconds: number;
+  avgActiveHours: number;
+  totalEarned: number;
+  effectiveHourlyRate: number;
+  nominalHourlyRate: number;
+  ratioPercent: number;
+}
+
+/**
+ * Read-only 7-day rolling reference metric: compares real effective hourly rate
+ * (total capped earnings / actual active hours) against current nominal hourly rate.
+ * Strictly observational — never alters salary accounting or historical snapshots.
+ */
+export function bankRecentEffectiveRate(
+  days: Record<string, DayRecord>,
+  todayKey: string,
+  settings: BankSettings,
+  windowDays: number = 7,
+): RecentEffectiveRate {
+  const safeWindow = Math.max(1, Math.min(31, Math.floor(windowDays)));
+  const todayObj = bankHistoryDate(todayKey);
+  const snap = bankSnapshotForDate(settings, todayKey);
+  const nominalHourlyRate =
+    snap && snap.hourlyRate > 0
+      ? snap.hourlyRate
+      : settings.salary / Math.max(1, settings.monthHours || 174);
+
+  if (!todayObj) {
+    return {
+      windowDays: safeWindow,
+      activeDays: 0,
+      totalActiveSeconds: 0,
+      avgActiveHours: 0,
+      totalEarned: 0,
+      effectiveHourlyRate: 0,
+      nominalHourlyRate,
+      ratioPercent: 100,
+    };
+  }
+
+  let activeDays = 0;
+  let totalActiveSeconds = 0;
+  let totalEarned = 0;
+
+  for (let i = 0; i < safeWindow; i++) {
+    const d = new Date(todayObj.getFullYear(), todayObj.getMonth(), todayObj.getDate() - i);
+    const key = bankHistoryDateKey(d);
+    const rec = days[key];
+    if (!rec || rec.activeSeconds <= 0) continue;
+    activeDays++;
+    totalActiveSeconds += rec.activeSeconds;
+    totalEarned += bankDayAmount(rec);
+  }
+
+  const totalHours = totalActiveSeconds / 3600;
+  const avgActiveHours = activeDays > 0 ? totalHours / activeDays : 0;
+  const effectiveHourlyRate = totalHours > 0 ? totalEarned / totalHours : 0;
+  const ratioPercent =
+    nominalHourlyRate > 0 && effectiveHourlyRate > 0
+      ? (effectiveHourlyRate / nominalHourlyRate) * 100
+      : 100;
+
+  return {
+    windowDays: safeWindow,
+    activeDays,
+    totalActiveSeconds,
+    avgActiveHours,
+    totalEarned,
+    effectiveHourlyRate,
+    nominalHourlyRate,
+    ratioPercent,
+  };
 }
 
 export function bankMonth(days: Record<string, DayRecord>, month: string): PeriodTotals {

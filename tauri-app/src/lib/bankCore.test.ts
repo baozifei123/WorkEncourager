@@ -15,6 +15,7 @@ import {
   bankAiTokenEnabled,
   bankAllSeasons,
   bankAutoMaskTarget,
+  bankAutoPaidDaysForMonth,
   bankCareerProfile,
   bankCompLeaveSummary,
   bankDayAmount,
@@ -42,6 +43,7 @@ import {
   bankPetAvatarUrl,
   bankPetSpriteUrl,
   bankPreviousRange,
+  bankRecentEffectiveRate,
   bankResolveAiPetVisual,
   bankResolveEffectiveTheme,
   bankSeasonProfile,
@@ -62,9 +64,55 @@ describe('bankCore', () => {
     expect(bankOvertime(day)).toBe(2 * 3600);
   });
 
-  it('returns null snapshot for unconfigured month in days mode', () => {
+  it('auto-derives calendar paid days in days mode and honors explicit overrides', () => {
     const settings = { ...defaultSettings(), calculationMode: 'days' as const, paidDaysByMonth: {} };
-    expect(bankSnapshotForDate(settings, '2026-12-03')).toBeNull();
+    // Dec 2026 has 23 Mon-Fri weekdays
+    expect(bankAutoPaidDaysForMonth(settings, '2026-12')).toBe(23);
+    const autoSnap = bankSnapshotForDate(settings, '2026-12-03');
+    expect(autoSnap).not.toBeNull();
+    expect(autoSnap?.paidDays).toBe(23);
+    expect(autoSnap?.dailyAmount).toBeCloseTo(15000 / 23, 6);
+    expect(autoSnap?.hourlyRate).toBeCloseTo(15000 / 23 / 8, 6);
+
+    // Explicit monthly override takes precedence
+    const overridden = { ...settings, paidDaysByMonth: { '2026-12': 21.75 } };
+    const overrideSnap = bankSnapshotForDate(overridden, '2026-12-03');
+    expect(overrideSnap?.paidDays).toBe(21.75);
+    expect(overrideSnap?.dailyAmount).toBeCloseTo(15000 / 21.75, 6);
+
+    // Single-day override adjusts auto-counted paid days
+    const withHoliday = { ...settings, dayOverrides: { '2026-12-25': 0 } };
+    expect(bankAutoPaidDaysForMonth(withHoliday, '2026-12')).toBe(22);
+
+    // Falls back to 21.75 if all weekdays are configured as 0h
+    const allRest = { ...settings, weekHours: [0, 0, 0, 0, 0, 0, 0] };
+    expect(bankAutoPaidDaysForMonth(allRest, '2026-12')).toBe(21.75);
+  });
+
+  it('computes read-only 7-day real effective hourly rate without altering accounting', () => {
+    const settings = { ...defaultSettings(), salary: 17400, monthHours: 174, dayHours: 8 };
+    // Nominal hourly rate = 100
+    const days = {
+      '2026-12-01': { activeSeconds: 8 * 3600, dayHours: 8, hourlyRate: 100 }, // 800 / 8h
+      '2026-12-02': { activeSeconds: 10 * 3600, dayHours: 8, hourlyRate: 100 }, // 800 / 10h
+      '2026-12-03': { activeSeconds: 12 * 3600, dayHours: 8, hourlyRate: 100 }, // 800 / 12h
+      // Manual-only day should be ignored
+      '2026-12-04': { activeSeconds: 0, dayHours: 8, hourlyRate: 100, manualOnly: true },
+      // Outside 7-day window (2026-11-26 is 9 days before 2026-12-05)
+      '2026-11-26': { activeSeconds: 8 * 3600, dayHours: 8, hourlyRate: 100 },
+    };
+    const stats = bankRecentEffectiveRate(days, '2026-12-05', settings, 7);
+    expect(stats.activeDays).toBe(3);
+    expect(stats.avgActiveHours).toBeCloseTo(10, 6);
+    expect(stats.totalEarned).toBeCloseTo(2400, 6);
+    expect(stats.effectiveHourlyRate).toBeCloseTo(80, 6);
+    expect(stats.nominalHourlyRate).toBeCloseTo(100, 6);
+    expect(stats.ratioPercent).toBeCloseTo(80, 6);
+
+    // Empty history gracefully returns 0 activeDays
+    const emptyStats = bankRecentEffectiveRate({}, '2026-12-05', settings, 7);
+    expect(emptyStats.activeDays).toBe(0);
+    expect(emptyStats.effectiveHourlyRate).toBe(0);
   });
 
   it('aggregates monthly totals across saved day snapshots', () => {

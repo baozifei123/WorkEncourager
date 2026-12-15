@@ -20,6 +20,7 @@ import {
   bankAiHeatSensitivity,
   bankAiPetReaction,
   bankAiTokenEnabled,
+  bankAutoPaidDaysForMonth,
   bankFormatTokens,
   bankMiniMode,
   bankParseCustomGoals,
@@ -621,11 +622,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         </div>
 
         {/* Days Mode Full Schedule Editor */}
-        {calcMode === 'days' && (
+        {calcMode === 'days' && (() => {
+          const autoPaidDays = bankAutoPaidDaysForMonth(settings, selectedMonth);
+          const hasCustomPaidDays = typeof paidDaysMap[selectedMonth] === 'number';
+          return (
           <div className={`space-y-3 pt-2.5 border-t border-dashed ${themeClasses.dashedDivider}`}>
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="font-semibold">月计薪天数</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-semibold">月计薪天数</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full border text-[9.5px] font-ledger-mono ${
+                      hasCustomPaidDays ? themeClasses.infoPill : themeClasses.neutralPill
+                    }`}
+                  >
+                    {hasCustomPaidDays ? '已手动覆盖' : `日历自动 ${autoPaidDays} 天`}
+                  </span>
+                </div>
                 <div className="flex gap-1">
                   <button
                     type="button"
@@ -660,13 +673,29 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   step="0.25"
                   min={0.01}
                   max={31}
-                  placeholder="如 21.75 或 22"
+                  placeholder={`自动 ${autoPaidDays} 天（可手填覆盖）`}
                   value={paidDaysMap[selectedMonth] ?? ''}
                   onChange={e => handlePaidDaysChange(selectedMonth, e.target.value)}
                   className={`flex-1 px-2.5 py-1.5 rounded-lg border font-ledger-mono ${themeClasses.input}`}
                 />
                 <span className={themeClasses.sub}>天</span>
+                {hasCustomPaidDays && (
+                  <button
+                    type="button"
+                    onClick={() => handlePaidDaysChange(selectedMonth, '')}
+                    className={`px-2 py-1.5 rounded-lg text-[10px] shrink-0 cursor-pointer transition ${themeClasses.btn}`}
+                    title="清除手动覆盖，恢复按周计划与调休覆盖自动推算"
+                  >
+                    恢复自动
+                  </button>
+                )}
               </div>
+
+              <p className={`text-[10px] leading-relaxed ${themeClasses.muted}`}>
+                {hasCustomPaidDays
+                  ? `当前 ${selectedMonth} 使用手动值 ${paidDaysMap[selectedMonth]} 天（按日历自动推算为 ${autoPaidDays} 天）；修改仅影响新记录，不回溯改写历史日期。`
+                  : `留空即按每周计划工时与单日调休自动统计工作日（${selectedMonth} 为 ${autoPaidDays} 天），无需每月手动配置。`}
+              </p>
 
               {configuredMonths.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -758,7 +787,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               )}
             </div>
           </div>
-        )}
+          );
+        })()}
       </section>
 
       {/* 5. Custom Goals */}

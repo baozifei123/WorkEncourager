@@ -594,6 +594,42 @@ pub fn bank_plan_hours(settings: &BankSettings, date_str: &str) -> f64 {
     }
 }
 
+pub fn bank_auto_paid_days_for_month(settings: &BankSettings, month_key: &str) -> f64 {
+    if month_key.len() != 7 {
+        return 21.75;
+    }
+    let (Ok(year), Ok(month)) = (
+        month_key[0..4].parse::<i32>(),
+        month_key[5..7].parse::<u32>(),
+    ) else {
+        return 21.75;
+    };
+    if !(1..=12).contains(&month) {
+        return 21.75;
+    }
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let days_in_month = NaiveDate::from_ymd_opt(ny, nm, 1)
+        .and_then(|d| d.pred_opt())
+        .map(|d| d.day())
+        .unwrap_or(30);
+    let mut count = 0u32;
+    for d in 1..=days_in_month {
+        let dk = format!("{month_key}-{d:02}");
+        if bank_plan_hours(settings, &dk) > 0.0 {
+            count += 1;
+        }
+    }
+    if count > 0 {
+        count as f64
+    } else {
+        21.75
+    }
+}
+
 pub fn bank_snapshot_for_date(settings: &BankSettings, date_str: &str) -> Option<DayRecord> {
     if !bank_valid_date(date_str) {
         return None;
@@ -613,10 +649,12 @@ pub fn bank_snapshot_for_date(settings: &BankSettings, date_str: &str) -> Option
         });
     }
     let month_key = &date_str[0..7];
-    let paid = *settings.paid_days_by_month.get(month_key)?;
-    if !paid.is_finite() || paid < 0.01 || paid > 31.0 {
-        return None;
-    }
+    let paid = settings
+        .paid_days_by_month
+        .get(month_key)
+        .copied()
+        .filter(|&p| p.is_finite() && (0.01..=31.0).contains(&p))
+        .unwrap_or_else(|| bank_auto_paid_days_for_month(settings, month_key));
     let hours = bank_plan_hours(settings, date_str);
     let daily = settings.salary / paid;
     Some(DayRecord {
@@ -2657,8 +2695,12 @@ mod tests {
         assert!((ot_exp - 200.0).abs() < 1e-9); // 2 * 100
         assert!((tot_exp - 400.0).abs() < 1e-9);
 
-        // Days mode with paidDaysByMonth + dayOverrides
+        // Days mode: auto calendar paid days (2026-12 has 23 Mon-Fri weekdays) + explicit override
         settings.calculation_mode = "days".into();
+        let snap_auto = bank_snapshot_for_date(&settings, "2026-12-15").unwrap();
+        assert_eq!(snap_auto.paid_days, Some(23.0));
+        assert!((snap_auto.daily_amount.unwrap() - (22000.0 / 23.0)).abs() < 1e-9);
+
         settings.paid_days_by_month.insert("2026-12".into(), 22.0);
         settings.day_overrides.insert("2026-12-19".into(), 6.0);
         let snap_d = bank_snapshot_for_date(&settings, "2026-12-19").unwrap();

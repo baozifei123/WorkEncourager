@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Cpu, Download, TrendingUp } from 'lucide-react';
 import {
   AiPeriodSummary,
+  BankSettings,
   DayRecord,
   MaskMode,
   PeriodRange,
@@ -21,14 +22,17 @@ import {
   bankOvertime,
   bankPeriodComparison,
   bankPeriodTotals,
+  bankRecentEffectiveRate,
   bankWeekRange,
   bankWeekdayAverages,
+  defaultSettings,
 } from '../lib/bankCore';
 import { ThemeTokens } from './theme';
 
 interface HistoryTabProps {
   days: Record<string, DayRecord>;
   todayKey: string;
+  settings?: BankSettings;
   maskMode: MaskMode;
   aiTokenEnabled?: boolean;
   ccSwitchDbPath?: string;
@@ -66,6 +70,7 @@ function enumerateRangeDates(range: PeriodRange): string[] {
 export const HistoryTab: React.FC<HistoryTabProps> = ({
   days,
   todayKey,
+  settings,
   maskMode,
   aiTokenEnabled = true,
   ccSwitchDbPath = '',
@@ -73,6 +78,11 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
   onExportCsv,
   onExportJson,
 }) => {
+  const effectiveSettings = settings ?? defaultSettings();
+  const recentRate = useMemo(
+    () => bankRecentEffectiveRate(days, todayKey, effectiveSettings, 7),
+    [days, todayKey, effectiveSettings],
+  );
   const [periodMode, setPeriodMode] = useState<PeriodMode>('month');
   const [anchorDate, setAnchorDate] = useState<string>(todayKey);
   const [sortField, setSortField] = useState<SortField>('date');
@@ -354,6 +364,42 @@ export const HistoryTab: React.FC<HistoryTabProps> = ({
             </div>
           )}
         </div>
+
+        {/* Read-Only 7-Day Real Effective Hourly Rate Reference Strip */}
+        {recentRate.activeDays > 0 && (
+          <div className={`pt-2.5 border-t border-dashed space-y-1.5 ${themeClasses.dashedDivider}`}>
+            <div className="flex items-center justify-between gap-2 text-[10px]">
+              <span className={themeClasses.sub}>
+                近 7 天日均活跃{' '}
+                <strong className="font-ledger-mono">{recentRate.avgActiveHours.toFixed(1)}h</strong>（
+                {recentRate.activeDays} 天）
+              </span>
+              <span
+                className={`px-1.5 py-0.5 rounded-full border font-ledger-mono text-[9.5px] ${
+                  recentRate.ratioPercent < 95
+                    ? themeClasses.warnPill
+                    : recentRate.ratioPercent >= 98
+                      ? themeClasses.positivePill
+                      : themeClasses.neutralPill
+                }`}
+                title="真实有效时薪占名义时薪的比例（仅作观察参考，不影响工时银行计薪口径）"
+              >
+                时薪效率 {Math.round(recentRate.ratioPercent)}%
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className={themeClasses.sub}>
+                真实有效时薪{' '}
+                <strong className={`font-ledger-mono ${themeClasses.accentText}`}>
+                  {bankFormatMoney(recentRate.effectiveHourlyRate, 2, maskMode)}/h
+                </strong>
+              </span>
+              <span className={`font-ledger-mono text-[10px] ${themeClasses.muted}`}>
+                名义 {bankFormatMoney(recentRate.nominalHourlyRate, 2, maskMode)}/h
+              </span>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Period AI Compute Summary Strip (auto-hidden when CC-Switch DB unavailable or disabled) */}

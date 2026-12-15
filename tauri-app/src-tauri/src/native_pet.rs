@@ -1766,7 +1766,17 @@ impl PetWindowCtx {
             );
         }
 
-        // Left half text: money_text
+        // Left half text: live salary before 100%, seamlessly switches to live 2-decimal EXP once salary caps in overtime!
+        let left_txt = if self.state.overtime {
+            let exp_num = self
+                .state
+                .today_exp_text
+                .trim_end_matches("EXP")
+                .trim();
+            format!("✦ {exp_num}")
+        } else {
+            self.state.money_text.clone()
+        };
         let mut main_c = palette.text_main;
         main_c.a *= alpha;
         if let Ok(br) = self.rt.CreateSolidColorBrush(&main_c, None) {
@@ -1776,7 +1786,7 @@ impl PetWindowCtx {
                 right: x + w * 0.58,
                 bottom: y + h - 4.0,
             };
-            let wide: Vec<u16> = self.state.money_text.encode_utf16().collect();
+            let wide: Vec<u16> = left_txt.encode_utf16().collect();
             self.rt.DrawText(
                 &wide,
                 &self.fmt_pill_money,
@@ -1787,7 +1797,7 @@ impl PetWindowCtx {
             );
         }
 
-        // Right half text: sprint countdown, or overtime live EXP, or progress% + AI heat icon
+        // Right half text: sprint countdown, or AI Token telemetry (always preserved in overtime!), or progress%
         let heat_icon = match self.state.ai_heat_level.as_str() {
             "overheat" => "🔥",
             "sprint" => "⚡",
@@ -1796,24 +1806,13 @@ impl PetWindowCtx {
         };
         let right_txt = if self.state.sprint_active {
             format!("⏱ {}", self.state.sprint_remaining_text)
-        } else if self.state.overtime {
-            // Compact live 2-decimal EXP without "EXP" suffix ("+693.10 EXP" -> "✦ +693.10")
-            let exp_num = self
-                .state
-                .today_exp_text
-                .trim_end_matches("EXP")
-                .trim();
-            let prefix = if !heat_icon.is_empty() && !self.state.ai_today_text.is_empty() {
-                heat_icon
-            } else {
-                "✦"
-            };
-            format!("{prefix} {exp_num}")
         } else if !self.state.ai_today_text.is_empty() {
-            if heat_icon.is_empty() {
-                format!("{}% · {}", self.state.progress, self.state.ai_today_text)
-            } else {
+            if !heat_icon.is_empty() {
                 format!("{heat_icon} {}", self.state.ai_today_text)
+            } else if self.state.overtime {
+                self.state.ai_today_text.clone()
+            } else {
+                format!("{}% · {}", self.state.progress, self.state.ai_today_text)
             }
         } else {
             format!("{}%", self.state.progress)

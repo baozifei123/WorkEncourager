@@ -1218,6 +1218,7 @@ export const MainPanel: React.FC = () => {
             <HistoryTab
               days={bank.days}
               todayKey={todayKey}
+              settings={bank.settings}
               maskMode={maskMode}
               aiTokenEnabled={aiTokenEnabled}
               ccSwitchDbPath={ccSwitchDbPath}
