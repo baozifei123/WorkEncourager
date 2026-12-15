@@ -43,6 +43,7 @@ pub struct AiTokenSnapshot {
     pub updated_at_ms: u64,
     pub today: AiWindowStats,
     pub last_5m: AiWindowStats,
+    pub last_15m: AiWindowStats,
     pub last_1h: AiWindowStats,
     pub last_5h: AiWindowStats,
     pub hourly: Vec<AiHourlyBucket>,
@@ -326,6 +327,8 @@ pub fn load_ai_token_snapshot(
     };
     let last_5m =
         query_logs_window(&conn, now_s - 300, now_s + 60, has_semantics).unwrap_or_default();
+    let last_15m =
+        query_logs_window(&conn, now_s - 900, now_s + 60, has_semantics).unwrap_or_default();
     let last_1h =
         query_logs_window(&conn, now_s - 3600, now_s + 60, has_semantics).unwrap_or_default();
     let last_5h =
@@ -382,6 +385,7 @@ pub fn load_ai_token_snapshot(
         updated_at_ms: now_ms,
         today,
         last_5m,
+        last_15m,
         last_1h,
         last_5h,
         hourly,
@@ -715,9 +719,11 @@ mod tests {
         assert_eq!(snap.today.cache_read_tokens, 2500);
         assert!((snap.today.cost_usd - 3.75).abs() < 1e-6);
 
-        // Only r1 is within last 5m and last 1h
+        // Only r1 is within last 5m, last 15m, and last 1h
         assert_eq!(snap.last_5m.requests, 1);
         assert_eq!(snap.last_5m.total_tokens, 2100);
+        assert_eq!(snap.last_15m.requests, 1);
+        assert_eq!(snap.last_15m.total_tokens, 2100);
         assert_eq!(snap.last_1h.requests, 1);
         assert_eq!(snap.last_1h.total_tokens, 2100);
         // Both r1 and r2 are within last 5h

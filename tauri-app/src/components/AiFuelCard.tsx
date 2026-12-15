@@ -51,9 +51,10 @@ export const AiFuelCard: React.FC<AiFuelCardProps> = ({
   const [hoveredHour, setHoveredHour] = useState<number | null>(null);
 
   const currentHour = new Date().getHours();
-  const { today, last5m, last1h, last5h, hourly, topApps, topModels } = snapshot;
+  const { today, last15m, last1h, last5h, hourly, topApps, topModels } = snapshot;
 
-  const heat = bankAiHeatLevel(last5m?.totalTokens ?? 0, sensitivity);
+  const last15mTokens = last15m?.totalTokens ?? 0;
+  const heat = bankAiHeatLevel(last15mTokens, last1h.totalTokens, sensitivity);
   const heatMeta = AI_HEAT_META[heat];
   const heatPillCls =
     heat === 'overheat'
@@ -107,8 +108,8 @@ export const AiFuelCard: React.FC<AiFuelCardProps> = ({
           )}
           <span className={`font-ledger-mono text-[11px] truncate ${themeClasses.sub}`}>
             今日 <strong className={themeClasses.root}>{bankFormatTokens(today.totalTokens)}</strong>
-            {(last5m?.totalTokens ?? 0) > 0
-              ? ` · 近5m ${bankFormatTokens(last5m.totalTokens)}`
+            {last15mTokens > 0
+              ? ` · 近15m ${bankFormatTokens(last15mTokens)}`
               : ` · 近1h ${bankFormatTokens(last1h.totalTokens)}`}
           </span>
         </div>
@@ -125,25 +126,22 @@ export const AiFuelCard: React.FC<AiFuelCardProps> = ({
       {/* Expanded Details */}
       {expanded && (
         <div className={`mt-2.5 pt-2.5 border-t border-dashed space-y-2.5 ${themeClasses.dashedDivider}`}>
-          {/* 4-Step Live 5-Minute Burn-Rate Tachometer */}
+          {/* 4-Step Dual-Window Burn-Rate Tachometer (15m burst + 1h sustained) */}
           <div className={`rounded-xl px-2.5 py-2 space-y-1.5 ${themeClasses.subtleBg}`}>
             <div className="flex items-center justify-between gap-2 text-[10.5px]">
               <span className="font-medium flex items-center gap-1.5">
                 <span className={`px-1.5 py-0.5 rounded-full border text-[9.5px] leading-none ${heatPillCls}`}>
                   {heatMeta.emoji} {heatMeta.label}
                 </span>
-                <span className={themeClasses.sub}>实时 5 分钟燃速</span>
+                <span className={themeClasses.sub}>双窗燃速</span>
               </span>
-              <span className="font-ledger-mono font-semibold">
-                {bankFormatTokens(last5m?.totalTokens ?? 0)}
-                <span className={`ml-1 text-[9.5px] font-normal ${themeClasses.muted}`}>
-                  ({last5m?.requests ?? 0}次)
-                </span>
+              <span className="font-ledger-mono font-semibold text-[10px]">
+                15m {bankFormatTokens(last15mTokens)} · 1h {bankFormatTokens(last1h.totalTokens)}
               </span>
             </div>
             <div className="grid grid-cols-4 gap-1.5">
               {HEAT_STEPS.map((step, idx) => {
-                const lit = idx <= heatMeta.index && ((last5m?.totalTokens ?? 0) > 0 || idx === 0);
+                const lit = idx <= heatMeta.index && (last15mTokens > 0 || last1h.totalTokens > 0 || idx === 0);
                 return (
                   <div key={step.level} className="space-y-0.5">
                     <div

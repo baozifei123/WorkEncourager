@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Check, Cpu, FolderOpen, ImagePlus, Lock, Plus, RefreshCw, RotateCcw, Trash2, Upload } from 'lucide-react';
 import {
   AI_HEAT_THRESHOLDS,
+  AiHeatLevel,
   AiHeatSensitivity,
   AiTokenSnapshot,
   BankSettings,
@@ -50,6 +51,7 @@ interface SettingsTabProps {
   onImportLedger: (mode: 'merge' | 'replace') => void;
   onPickCcSwitchDbPath: () => void;
   onRefreshAiTokens: () => void;
+  onPreviewAiHeat: (level: Extract<AiHeatLevel, 'sprint' | 'overheat'>) => void;
   onOpenDataDir: () => void;
 }
 
@@ -96,6 +98,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onImportLedger,
   onPickCcSwitchDbPath,
   onRefreshAiTokens,
+  onPreviewAiHeat,
   onOpenDataDir,
 }) => {
   const currentMonthKey = todayKey.slice(0, 7);
@@ -801,26 +804,48 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </label>
 
             {aiPetReaction && (
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className={themeClasses.sub}>燃速反应灵敏度（近 5 分钟阈值）</div>
-                  <div className={`text-[10px] font-ledger-mono ${themeClasses.muted}`}>
-                    运转 / 冲刺 / 过载：{AI_HEAT_THRESHOLDS[aiHeatSensitivity].hint}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className={themeClasses.sub}>燃速反应灵敏度（15m / 1h 双窗取高）</div>
+                    <div className={`text-[10px] font-ledger-mono ${themeClasses.muted}`}>
+                      {AI_HEAT_THRESHOLDS[aiHeatSensitivity].hint}
+                    </div>
+                  </div>
+                  <div className={`inline-flex rounded-lg p-0.5 shrink-0 ${themeClasses.subtleBg}`}>
+                    {(['gentle', 'standard', 'intense'] as AiHeatSensitivity[]).map(s => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => onUpdateSettings({ aiHeatSensitivity: s })}
+                        className={`px-2 py-1 rounded-md text-[11px] cursor-pointer transition ${
+                          aiHeatSensitivity === s ? themeClasses.btnActive : themeClasses.sub
+                        }`}
+                      >
+                        {AI_HEAT_THRESHOLDS[s].label}
+                      </button>
+                    ))}
                   </div>
                 </div>
-                <div className={`inline-flex rounded-lg p-0.5 shrink-0 ${themeClasses.subtleBg}`}>
-                  {(['gentle', 'standard', 'intense'] as AiHeatSensitivity[]).map(s => (
+
+                <div className={`rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 ${themeClasses.subtleBg}`}>
+                  <span className={`text-[10.5px] ${themeClasses.sub}`}>立即预览桌宠燃速动效（8 秒后自动恢复）</span>
+                  <div className="flex gap-1.5 shrink-0">
                     <button
-                      key={s}
                       type="button"
-                      onClick={() => onUpdateSettings({ aiHeatSensitivity: s })}
-                      className={`px-2 py-1 rounded-md text-[11px] cursor-pointer transition ${
-                        aiHeatSensitivity === s ? themeClasses.btnActive : themeClasses.sub
-                      }`}
+                      onClick={() => onPreviewAiHeat('sprint')}
+                      className={`px-2 py-0.5 rounded-lg text-[10.5px] cursor-pointer transition ${themeClasses.btn}`}
                     >
-                      {AI_HEAT_THRESHOLDS[s].label}
+                      🏃 试跑冲刺
                     </button>
-                  ))}
+                    <button
+                      type="button"
+                      onClick={() => onPreviewAiHeat('overheat')}
+                      className={`px-2 py-0.5 rounded-lg text-[10.5px] cursor-pointer transition ${themeClasses.primaryBtn}`}
+                    >
+                      🔥 试跑冒汗
+                    </button>
+                  </div>
                 </div>
               </div>
             )}

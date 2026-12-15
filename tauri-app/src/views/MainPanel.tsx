@@ -174,6 +174,8 @@ export const MainPanel: React.FC = () => {
   const lastOverheatBubbleMsRef = useRef<number>(0);
   const overheatQuoteIdxRef = useRef<number>(0);
   const aiOverheatBubbleEventRef = useRef<{ text: string; seq: number } | null>(null);
+  const aiPreviewHeatRef = useRef<{ level: AiHeatLevel; until: number } | null>(null);
+  const aiPreviewTimerRef = useRef<number | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
 
   // Manual note input
@@ -295,14 +297,20 @@ export const MainPanel: React.FC = () => {
       const aiAvailable = aiOn && Boolean(aiSnap?.available);
       const aiTodayText = aiAvailable && aiSnap ? bankFormatTokens(aiSnap.today.totalTokens) : '';
       const aiLast1hText = aiAvailable && aiSnap ? bankFormatTokens(aiSnap.last1h.totalTokens) : '';
-      const aiLast5mText = aiAvailable && aiSnap ? bankFormatTokens(aiSnap.last5m?.totalTokens ?? 0) : '';
-      const aiHeatLevel: AiHeatLevel =
-        aiAvailable && aiSnap ? bankAiHeatLevel(aiSnap.last5m?.totalTokens ?? 0, aiSens) : 'calm';
+      const aiLast15mText = aiAvailable && aiSnap ? bankFormatTokens(aiSnap.last15m?.totalTokens ?? 0) : '';
+      const preview = aiPreviewHeatRef.current;
+      const previewActive = Boolean(preview && preview.until > now);
+      const aiHeatLevel: AiHeatLevel = previewActive && preview
+        ? preview.level
+        : aiAvailable && aiSnap
+          ? bankAiHeatLevel(aiSnap.last15m?.totalTokens ?? 0, aiSnap.last1h.totalTokens, aiSens)
+          : 'calm';
 
       let pose = 'character';
       if (lockedRef.current && lockMode !== 'off') pose = 'tired';
-      else if (!trackingRef.current) pose = signedOffRef.current ? 'celebrate' : 'tired';
+      else if (!trackingRef.current && !previewActive) pose = signedOffRef.current ? 'celebrate' : 'tired';
       else if (sprintActive) pose = 'fight';
+      else if (previewActive) pose = 'sprint';
       else if (paydayInfo.isPayday && pct < 100) pose = 'celebrate';
       else if (overtimeMode) pose = 'sprint';
       else if (pct >= 100) pose = 'celebrate';
@@ -370,9 +378,10 @@ export const MainPanel: React.FC = () => {
           sprintRemainingText,
           aiTodayText,
           aiLast1hText,
-          aiLast5mText,
+          aiLast15mText,
           aiHeatLevel,
-          aiPetReaction: aiReactionOn,
+          aiPetReaction: previewActive ? true : aiReactionOn,
+          aiPreviewActive: previewActive,
           aiMilestoneEvent: aiMilestoneEventRef.current,
           aiOverheatBubbleEvent: aiOverheatBubbleEventRef.current,
           petReminder: petReminderRef.current,
@@ -936,7 +945,11 @@ export const MainPanel: React.FC = () => {
         if (snap.available) {
           const sens = bankAiHeatSensitivity(bankRef.current.settings);
           const reactionOn = bankAiPetReaction(bankRef.current.settings);
-          const nextHeat = bankAiHeatLevel(snap.last5m?.totalTokens ?? 0, sens);
+          const nextHeat = bankAiHeatLevel(
+            snap.last15m?.totalTokens ?? 0,
+            snap.last1h.totalTokens,
+            sens,
+          );
           const milestoneCount = bankAiTodayMilestoneIndex(snap.today.totalTokens);
           const prevMilestone = seenAiMilestoneRef.current;
 
@@ -1345,6 +1358,31 @@ export const MainPanel: React.FC = () => {
     } catch (err) {
       showToast(`选择数据库失败：${String(err)}`);
     }
+  };
+
+  const handlePreviewAiHeat = (level: Extract<AiHeatLevel, 'sprint' | 'overheat'>) => {
+    if (aiPreviewTimerRef.current) window.clearTimeout(aiPreviewTimerRef.current);
+    const now = Date.now();
+    aiPreviewHeatRef.current = { level, until: now + 8000 };
+    if (level === 'overheat') {
+      const quote = AI_OVERHEAT_QUOTES[overheatQuoteIdxRef.current % AI_OVERHEAT_QUOTES.length];
+      overheatQuoteIdxRef.current += 1;
+      aiOverheatBubbleEventRef.current = {
+        text: quote,
+        seq: (aiOverheatBubbleEventRef.current?.seq ?? 0) + 1,
+      };
+    }
+    pushPetSnapshot(bankRef.current, true, now);
+    showToast(
+      level === 'overheat'
+        ? '桌宠正在试跑冒汗（8 秒后自动恢复），快看桌面小鲸！'
+        : '桌宠正在试跑冲刺（8 秒后自动恢复），快看桌面小鲸！',
+    );
+    aiPreviewTimerRef.current = window.setTimeout(() => {
+      aiPreviewHeatRef.current = null;
+      aiPreviewTimerRef.current = null;
+      pushPetSnapshot(bankRef.current, activeRef.current, Date.now());
+    }, 8100);
   };
 
   const startFocusSprint = (mins: number) => {
@@ -2036,6 +2074,7 @@ export const MainPanel: React.FC = () => {
               onRefreshAiTokens={() => {
                 void refreshAiSnapshot().then(() => showToast('已刷新 CC-Switch 统计'));
               }}
+              onPreviewAiHeat={handlePreviewAiHeat}
               onOpenDataDir={() => void invoke('open_data_dir').catch(() => {})}
             />
           )}

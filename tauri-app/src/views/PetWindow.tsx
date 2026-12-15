@@ -63,9 +63,10 @@ export interface PetSnapshot {
   sprintRemainingText?: string;
   aiTodayText?: string;
   aiLast1hText?: string;
-  aiLast5mText?: string;
+  aiLast15mText?: string;
   aiHeatLevel?: AiHeatLevel;
   aiPetReaction?: boolean;
+  aiPreviewActive?: boolean;
   aiMilestoneEvent?: { label: string; seq: number } | null;
   aiOverheatBubbleEvent?: { text: string; seq: number } | null;
   petReminder?: PetReminder | null;
@@ -112,7 +113,7 @@ const DEFAULT_SNAP: PetSnapshot = {
   sprintRemainingText: '',
   aiTodayText: '',
   aiLast1hText: '',
-  aiLast5mText: '',
+  aiLast15mText: '',
   aiHeatLevel: 'calm',
   aiPetReaction: true,
   aiMilestoneEvent: null,
@@ -637,11 +638,12 @@ export const PetWindow: React.FC = () => {
 
   const rawAiHeat: AiHeatLevel = snap.aiHeatLevel ?? 'calm';
   const aiReactionAllowed =
-    snap.aiPetReaction !== false &&
-    snap.tracking &&
-    !snap.locked &&
-    !activeReminder &&
-    !activeFortune;
+    snap.aiPreviewActive ||
+    (snap.aiPetReaction !== false &&
+      snap.tracking &&
+      !snap.locked &&
+      !activeReminder &&
+      !activeFortune);
   const effectiveAiHeat: AiHeatLevel = aiReactionAllowed ? rawAiHeat : 'calm';
 
   // Periodic subtle sweat/fire spark during sustained overheat
@@ -868,8 +870,10 @@ export const PetWindow: React.FC = () => {
             )}
             {snap.aiTodayText && (
               <div className={`truncate font-ledger-mono ${petTheme.hoverSub}`}>
-                {rawAiHeat !== 'calm' && snap.aiLast5mText
-                  ? `${aiHeatMeta.emoji} ${aiHeatMeta.label} · 5m ${snap.aiLast5mText} · 今日 ${snap.aiTodayText}`
+                {rawAiHeat !== 'calm'
+                  ? snap.aiLast15mText && snap.aiLast15mText !== '0'
+                    ? `${aiHeatMeta.emoji} ${aiHeatMeta.label} · 15m ${snap.aiLast15mText} · 今日 ${snap.aiTodayText}`
+                    : `${aiHeatMeta.emoji} ${aiHeatMeta.label} · 1h ${snap.aiLast1hText || '0'} · 今日 ${snap.aiTodayText}`
                   : `AI 今日 ${snap.aiTodayText} · 近1h ${snap.aiLast1hText || '0'}`}
               </div>
             )}

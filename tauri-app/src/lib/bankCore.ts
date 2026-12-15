@@ -1555,28 +1555,46 @@ export type AiHeatSensitivity = 'gentle' | 'standard' | 'intense';
 
 export const AI_HEAT_THRESHOLDS: Record<
   AiHeatSensitivity,
-  { warm: number; sprint: number; overheat: number; label: string; hint: string }
+  {
+    warm15m: number;
+    sprint15m: number;
+    overheat15m: number;
+    warm1h: number;
+    sprint1h: number;
+    overheat1h: number;
+    label: string;
+    hint: string;
+  }
 > = {
   gentle: {
-    warm: 500_000,
-    sprint: 2_000_000,
-    overheat: 5_000_000,
+    warm15m: 1_500_000,
+    sprint15m: 5_000_000,
+    overheat15m: 12_000_000,
+    warm1h: 5_000_000,
+    sprint1h: 15_000_000,
+    overheat1h: 35_000_000,
     label: '轻柔',
-    hint: '0.5M / 2M / 5M',
+    hint: '15m 1.5/5/12M · 1h 5/15/35M',
   },
   standard: {
-    warm: 2_000_000,
-    sprint: 8_000_000,
-    overheat: 15_000_000,
+    warm15m: 5_000_000,
+    sprint15m: 15_000_000,
+    overheat15m: 30_000_000,
+    warm1h: 15_000_000,
+    sprint1h: 45_000_000,
+    overheat1h: 90_000_000,
     label: '标准',
-    hint: '2M / 8M / 15M',
+    hint: '15m 5/15/30M · 1h 15/45/90M',
   },
   intense: {
-    warm: 5_000_000,
-    sprint: 15_000_000,
-    overheat: 30_000_000,
+    warm15m: 12_000_000,
+    sprint15m: 30_000_000,
+    overheat15m: 60_000_000,
+    warm1h: 35_000_000,
+    sprint1h: 90_000_000,
+    overheat1h: 160_000_000,
     label: '硬核',
-    hint: '5M / 15M / 30M',
+    hint: '15m 12/30/60M · 1h 35/90/160M',
   },
 };
 
@@ -1607,6 +1625,7 @@ export interface AiTokenSnapshot {
   updatedAtMs: number;
   today: AiWindowStats;
   last5m: AiWindowStats;
+  last15m: AiWindowStats;
   last1h: AiWindowStats;
   last5h: AiWindowStats;
   hourly: AiHourlyBucket[];
@@ -1639,16 +1658,26 @@ export function bankAiHeatSensitivity(settings?: Partial<BankSettings>): AiHeatS
   return s === 'gentle' || s === 'intense' ? s : 'standard';
 }
 
+function classifyHeatWindow(value: number, warm: number, sprint: number, overheat: number): number {
+  const n = Math.max(0, Number(value) || 0);
+  if (n >= overheat) return 3;
+  if (n >= sprint) return 2;
+  if (n >= warm) return 1;
+  return 0;
+}
+
+const HEAT_BY_RANK: AiHeatLevel[] = ['calm', 'warm', 'sprint', 'overheat'];
+
+/** Dual-window heat level: takes the higher tier of 15-minute burst and 1-hour sustained load. */
 export function bankAiHeatLevel(
-  last5mTokens: number,
+  last15mTokens: number,
+  last1hTokens: number = 0,
   sensitivity: AiHeatSensitivity = 'standard',
 ): AiHeatLevel {
-  const n = Math.max(0, Number(last5mTokens) || 0);
   const t = AI_HEAT_THRESHOLDS[sensitivity] ?? AI_HEAT_THRESHOLDS.standard;
-  if (n >= t.overheat) return 'overheat';
-  if (n >= t.sprint) return 'sprint';
-  if (n >= t.warm) return 'warm';
-  return 'calm';
+  const r15m = classifyHeatWindow(last15mTokens, t.warm15m, t.sprint15m, t.overheat15m);
+  const r1h = classifyHeatWindow(last1hTokens, t.warm1h, t.sprint1h, t.overheat1h);
+  return HEAT_BY_RANK[Math.max(r15m, r1h)];
 }
 
 export function bankAiTodayMilestoneIndex(todayTokens: number): number {

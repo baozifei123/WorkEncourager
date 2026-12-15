@@ -461,28 +461,31 @@ describe('bankCore', () => {
       expect(bankFormatAiAppLabel('custom-agent')).toBe('custom-agent');
     });
 
-    it('classifies 5-minute AI heat levels across sensitivity presets and tracks today milestones', () => {
+    it('classifies dual-window (15m burst + 1h sustained) AI heat levels across presets and tracks milestones', () => {
       expect(bankAiPetReaction(undefined)).toBe(true);
       expect(bankAiPetReaction({ aiPetReaction: false })).toBe(false);
       expect(bankAiHeatSensitivity(undefined)).toBe('standard');
       expect(bankAiHeatSensitivity({ aiHeatSensitivity: 'gentle' })).toBe('gentle');
 
-      // Standard preset: 2M / 8M / 15M
-      expect(bankAiHeatLevel(0, 'standard')).toBe('calm');
-      expect(bankAiHeatLevel(1_999_999, 'standard')).toBe('calm');
-      expect(bankAiHeatLevel(2_000_000, 'standard')).toBe('warm');
-      expect(bankAiHeatLevel(8_500_000, 'standard')).toBe('sprint');
-      expect(bankAiHeatLevel(15_000_000, 'standard')).toBe('overheat');
+      // Standard preset: 15m (5/15/30M) OR 1h (15/45/90M), takes higher
+      expect(bankAiHeatLevel(0, 0, 'standard')).toBe('calm');
+      expect(bankAiHeatLevel(4_000_000, 14_000_000, 'standard')).toBe('calm');
+      // 15m burst = 0 during CC-Switch 10m sync gap, but 1h = 44M stays 'warm' and 46M hits 'sprint'!
+      expect(bankAiHeatLevel(0, 44_000_000, 'standard')).toBe('warm');
+      expect(bankAiHeatLevel(0, 46_000_000, 'standard')).toBe('sprint');
+      expect(bankAiHeatLevel(0, 95_000_000, 'standard')).toBe('overheat');
+      // Immediate 15m burst overrides low 1h
+      expect(bankAiHeatLevel(31_000_000, 31_000_000, 'standard')).toBe('overheat');
 
-      // Gentle preset: 500K / 2M / 5M
-      expect(bankAiHeatLevel(600_000, 'gentle')).toBe('warm');
-      expect(bankAiHeatLevel(2_500_000, 'gentle')).toBe('sprint');
-      expect(bankAiHeatLevel(5_500_000, 'gentle')).toBe('overheat');
+      // Gentle preset: 15m (1.5/5/12M) OR 1h (5/15/35M)
+      expect(bankAiHeatLevel(2_000_000, 2_000_000, 'gentle')).toBe('warm');
+      expect(bankAiHeatLevel(0, 16_000_000, 'gentle')).toBe('sprint');
+      expect(bankAiHeatLevel(13_000_000, 13_000_000, 'gentle')).toBe('overheat');
 
-      // Intense preset: 5M / 15M / 30M
-      expect(bankAiHeatLevel(4_000_000, 'intense')).toBe('calm');
-      expect(bankAiHeatLevel(20_000_000, 'intense')).toBe('sprint');
-      expect(bankAiHeatLevel(35_000_000, 'intense')).toBe('overheat');
+      // Intense preset: 15m (12/30/60M) OR 1h (35/90/160M)
+      expect(bankAiHeatLevel(10_000_000, 30_000_000, 'intense')).toBe('calm');
+      expect(bankAiHeatLevel(35_000_000, 35_000_000, 'intense')).toBe('sprint');
+      expect(bankAiHeatLevel(0, 165_000_000, 'intense')).toBe('overheat');
 
       // Today milestones: 100M / 500M / 1B
       expect(bankAiTodayMilestoneIndex(50_000_000)).toBe(0);
