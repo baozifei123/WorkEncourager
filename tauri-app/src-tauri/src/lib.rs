@@ -157,10 +157,62 @@ fn resolve_data_dir() -> PathBuf {
     if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
         let trimmed = local_app_data.trim();
         if !trimmed.is_empty() {
-            return PathBuf::from(trimmed).join("上班鼓励器");
+            return PathBuf::from(trimmed).join("鲸脉").join("data");
         }
     }
-    PathBuf::from(".workencourager")
+    PathBuf::from(".whalepulse-data")
+}
+
+fn legacy_data_dir() -> Option<PathBuf> {
+    if let Ok(env_dir) = std::env::var("WORKENCOURAGER_DATA_DIR") {
+        if !env_dir.trim().is_empty() {
+            return None;
+        }
+    }
+    let local_app_data = std::env::var("LOCALAPPDATA").ok()?;
+    let trimmed = local_app_data.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(trimmed).join("上班鼓励器"))
+}
+
+/// Non-destructively copy legacy ledger and custom pet sprite from `%LOCALAPPDATA%\上班鼓励器\`
+/// into `%LOCALAPPDATA%\鲸脉\data\` on first launch after rebranding. Never overwrites existing files.
+fn migrate_legacy_data_between(legacy_dir: &Path, target_dir: &Path) {
+    if legacy_dir == target_dir || !legacy_dir.exists() {
+        return;
+    }
+    let target_main = target_dir.join("workbank.json");
+    let target_bak = target_dir.join("workbank.json.bak");
+    let legacy_main = legacy_dir.join("workbank.json");
+    let legacy_bak = legacy_dir.join("workbank.json.bak");
+
+    if !target_main.exists() && !target_bak.exists() && (legacy_main.exists() || legacy_bak.exists()) {
+        if fs::create_dir_all(target_dir).is_ok() {
+            if legacy_main.exists() {
+                let _ = fs::copy(&legacy_main, &target_main);
+            }
+            if legacy_bak.exists() {
+                let _ = fs::copy(&legacy_bak, &target_bak);
+            }
+        }
+    }
+
+    let target_img = target_dir.join("custom-character.png");
+    let legacy_img = legacy_dir.join("custom-character.png");
+    if !target_img.exists() && legacy_img.exists() {
+        if fs::create_dir_all(target_dir).is_ok() {
+            let _ = fs::copy(&legacy_img, &target_img);
+        }
+    }
+}
+
+fn ensure_migrated_from_legacy() {
+    if let Some(legacy) = legacy_data_dir() {
+        let target = resolve_data_dir();
+        migrate_legacy_data_between(&legacy, &target);
+    }
 }
 
 /// Decode bytes that may be UTF-16 LE (legacy HTA/PowerShell) or UTF-8 (with or without BOM).
@@ -238,6 +290,7 @@ fn get_last_input_sample() -> InputSample {
 
 #[tauri::command]
 fn load_ledger() -> LedgerReadResult {
+    ensure_migrated_from_legacy();
     let dir = resolve_data_dir();
     let main_path = dir.join("workbank.json");
     let bak_path = dir.join("workbank.json.bak");
@@ -670,6 +723,41 @@ fn get_auto_launch() -> bool {
     #[cfg(not(target_os = "windows"))]
     {
         false
+    }
+}
+
+/// If auto-launch is enabled in HKCU Run but points to a stale executable path
+/// (such as legacy `%LOCALAPPDATA%\上班鼓励器\work-encourager.exe`), point it to the current exe.
+fn repair_auto_launch_path_if_enabled() {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        if !get_auto_launch() {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
+        let exe_str = exe.to_string_lossy();
+        let lower = exe_str.to_lowercase();
+        // Never overwrite installed auto-launch path when running a debug dev binary
+        if lower.contains("\\target\\debug\\") || lower.contains("tauri-target-cache\\debug\\") {
+            return;
+        }
+        let Ok(output) = Command::new("reg.exe")
+            .args(["query", AUTO_LAUNCH_REG_KEY, "/v", AUTO_LAUNCH_VALUE_NAME])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            return;
+        };
+        if !output.status.success() {
+            return;
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if !stdout.contains(exe_str.as_ref()) {
+            let _ = set_auto_launch(true);
+        }
     }
 }
 
@@ -1137,6 +1225,7 @@ fn quit_app(app: AppHandle) {
 }
 
 fn should_start_hidden() -> bool {
+    ensure_migrated_from_legacy();
     let dir = resolve_data_dir();
     let main_path = dir.join("workbank.json");
     let bak_path = dir.join("workbank.json.bak");
@@ -1169,6 +1258,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             app.manage(QuittingFlag(AtomicBool::new(false)));
+            ensure_migrated_from_legacy();
+            repair_auto_launch_path_if_enabled();
 
             if !should_start_hidden() {
                 show_main_window(app.handle().clone());
@@ -1351,4 +1442,42 @@ pub fn run() {
         .expect("error while building WorkEncourager");
 
     app.run(|_, _| {});
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn migrates_legacy_ledger_once_without_overwriting_or_deleting_source() {
+        let base = std::env::temp_dir().join(format!(
+            "whalepulse_mig_test_{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let legacy = base.join("legacy");
+        let target = base.join("target");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("workbank.json"), r#"{"version":1,"days":{"2026-12-15":{"activeSeconds":100}}}"#).unwrap();
+        fs::write(legacy.join("workbank.json.bak"), r#"{"version":1,"days":{}}"#).unwrap();
+        fs::write(legacy.join("custom-character.png"), b"PNGDATA").unwrap();
+
+        migrate_legacy_data_between(&legacy, &target);
+
+        assert!(target.join("workbank.json").exists());
+        assert!(target.join("workbank.json.bak").exists());
+        assert!(target.join("custom-character.png").exists());
+        // Legacy source stays untouched
+        assert!(legacy.join("workbank.json").exists());
+
+        // Subsequent launch must NEVER overwrite newer data in target
+        fs::write(target.join("workbank.json"), r#"{"version":1,"days":{"2026-12-16":{"activeSeconds":999}}}"#).unwrap();
+        migrate_legacy_data_between(&legacy, &target);
+        let content = fs::read_to_string(target.join("workbank.json")).unwrap();
+        assert!(content.contains("999"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }

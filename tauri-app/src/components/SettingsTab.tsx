@@ -1076,7 +1076,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
           <div className="flex items-center justify-between gap-2">
             <span className={`truncate font-ledger-mono text-[10px] ${themeClasses.muted}`} title={ledgerPath}>
-              {ledgerPath || '%LOCALAPPDATA%\\上班鼓励器\\workbank.json'}
+              {ledgerPath || '%LOCALAPPDATA%\\鲸脉\\data\\workbank.json'}
             </span>
             <button
               type="button"
