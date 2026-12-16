@@ -812,7 +812,7 @@ impl PetWindowCtx {
         let s = scale.clamp(0.75, 1.35) as f32;
         let base_h = 238.0 * s;
         match layout {
-            OverlayLayout::None => ((236.0 * s).max(216.0), base_h),
+            OverlayLayout::None => ((184.0 * s).max(162.0), base_h),
             OverlayLayout::BubbleShort => ((240.0 * s).max(236.0), base_h + 46.0),
             OverlayLayout::BubbleTall => ((240.0 * s).max(256.0), base_h + 62.0),
             OverlayLayout::Card => ((240.0 * s).max(284.0), base_h + 122.0),
@@ -1733,14 +1733,14 @@ impl PetWindowCtx {
                 );
             }
 
-            // 5. Mini Info Pill (2-zone clickable + unlocked glow hairline!)
+            // 5. Mini Info Pill (decoupled from overlay width so hovering never stretches the pill!)
             if mini_visible {
                 let pill_alpha = if self.state.mini_mode == "hover" {
                     self.hover_t
                 } else {
                     1.0
                 };
-                let pill_w = (log_w - 20.0).clamp(168.0, 224.0);
+                let pill_w = (164.0 * scale).clamp(138.0, 194.0).min(log_w - 14.0);
                 let pill_x = (log_w - pill_w) * 0.5;
                 self.draw_mini_pill(pill_x, pill_y, pill_w, pill_h, &palette, pill_alpha);
             }
@@ -1927,13 +1927,29 @@ impl PetWindowCtx {
         let (c0_raw, c1_raw) =
             glow_colors(&self.state.progress_glow, &self.state.theme, self.state.overtime);
 
-        let rail_h = 3.8_f32;
-        let rail_top = y + h - rail_h;
+        let rail_inset_x = 8.0_f32;
+        let rail_x = x + rail_inset_x;
+        let rail_w = (w - rail_inset_x * 2.0).max(40.0);
+        let rail_h = 3.5_f32;
+        let rail_bottom = y + h - 3.5;
+        let rail_top = rail_bottom - rail_h;
+        let rail_r = rail_h * 0.5;
+        let rail_rr = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F {
+                left: rail_x,
+                top: rail_top,
+                right: rail_x + rail_w,
+                bottom: rail_bottom,
+            },
+            radiusX: rail_r,
+            radiusY: rail_r,
+        };
+        let rail_fill_w = (rail_w * frac).clamp(0.0, rail_w);
 
         // 1. Soft liquid water-film background fill (zero offscreen layer allocation via axis clip + rounded rect!)
         if fill_w > 1.0 {
-            let low_a = if is_light { 0.06 } else { 0.08 } * alpha * active_mul;
-            let high_a = if is_light { 0.17 } else { 0.22 } * alpha * active_mul;
+            let low_a = if is_light { 0.05 } else { 0.07 } * alpha * active_mul;
+            let high_a = if is_light { 0.15 } else { 0.19 } * alpha * active_mul;
             let mut lc0 = c0_raw;
             lc0.a = low_a;
             let mut lc1 = c1_raw;
@@ -1965,7 +1981,7 @@ impl PetWindowCtx {
                         left: x,
                         top: y,
                         right: x + fill_w,
-                        bottom: rail_top + 0.5,
+                        bottom: y + h,
                     };
                     self.rt
                         .PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
@@ -1975,7 +1991,7 @@ impl PetWindowCtx {
             }
 
             // Delicate 1px vertical liquid-surface highlight at the leading edge (fades out at top & bottom)
-            if fill_w > 10.0 && fill_w < w - 8.0 {
+            if fill_w > 10.0 && fill_w < w - 10.0 {
                 let edge_x = x + fill_w - 0.5;
                 let mut e_zero = c1_raw;
                 e_zero.a = 0.0;
@@ -1984,14 +2000,14 @@ impl PetWindowCtx {
                         r: c1_raw.r,
                         g: c1_raw.g,
                         b: c1_raw.b,
-                        a: 0.36 * alpha * active_mul,
+                        a: 0.34 * alpha * active_mul,
                     }
                 } else {
                     D2D1_COLOR_F {
                         r: (c1_raw.r + 0.35).min(1.0),
                         g: (c1_raw.g + 0.35).min(1.0),
                         b: (c1_raw.b + 0.35).min(1.0),
-                        a: 0.44 * alpha * active_mul,
+                        a: 0.40 * alpha * active_mul,
                     }
                 };
                 let e_stops = [
@@ -2020,7 +2036,7 @@ impl PetWindowCtx {
                         },
                         endPoint: Vector2 {
                             X: edge_x,
-                            Y: rail_top - 0.5,
+                            Y: rail_top - 1.0,
                         },
                     };
                     if let Ok(lg) = self.rt.CreateLinearGradientBrush(&lg_props, None, &sc) {
@@ -2029,7 +2045,7 @@ impl PetWindowCtx {
                                 left: edge_x - 0.5,
                                 top: y + 2.5,
                                 right: edge_x + 0.5,
-                                bottom: rail_top - 0.5,
+                                bottom: rail_top - 1.0,
                             },
                             &lg,
                         );
@@ -2038,46 +2054,29 @@ impl PetWindowCtx {
             }
         }
 
-        // 2. Flush 3.8px recessed inset bottom trough + gradient bar + milestone ticks + soft head bloom
+        // 2. Crisp 8px-inset rounded 3.5px stadium trough + gradient bar + milestone ticks + soft head bloom
         {
-            let trough_clip = D2D_RECT_F {
-                left: x,
-                top: rail_top,
-                right: x + w,
-                bottom: y + h,
-            };
-            self.rt
-                .PushAxisAlignedClip(&trough_clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-
             let trough_c = if is_light {
-                rgba(120, 92, 62, 0.19 * alpha)
+                rgba(120, 92, 62, 0.20 * alpha)
             } else {
-                rgba(2, 6, 23, 0.46 * alpha)
+                rgba(2, 6, 23, 0.48 * alpha)
             };
             if let Ok(tr_br) = self.rt.CreateSolidColorBrush(&trough_c, None) {
-                self.rt.FillRoundedRectangle(&rr, &tr_br);
+                self.rt.FillRoundedRectangle(&rail_rr, &tr_br);
             }
 
-            // Subtle top inset shadow lip inside trough
-            let lip_c = if is_light {
+            // Subtle inset rim around the recessed stadium trough
+            let rim_c = if is_light {
                 rgba(104, 78, 50, 0.16 * alpha)
             } else {
-                rgba(0, 0, 0, 0.28 * alpha)
+                rgba(255, 255, 255, 0.08 * alpha)
             };
-            if let Ok(lip_br) = self.rt.CreateSolidColorBrush(&lip_c, None) {
-                self.rt.FillRectangle(
-                    &D2D_RECT_F {
-                        left: x + 2.0,
-                        top: rail_top,
-                        right: x + w - 2.0,
-                        bottom: rail_top + 0.75,
-                    },
-                    &lip_br,
-                );
+            if let Ok(rim_br) = self.rt.CreateSolidColorBrush(&rim_c, None) {
+                self.rt.DrawRoundedRectangle(&rail_rr, &rim_br, 0.6, None);
             }
 
-            // Filled progress bar matched to the pill's rounded bottom corners
-            if fill_w > 1.0 {
+            // Filled stadium bar with smooth rounded caps at both ends
+            if rail_fill_w > 1.0 {
                 let mut bc0 = c0_raw;
                 let mut bc1 = c1_raw;
                 bc0.a = alpha * (if bar_active { 1.0 } else { 0.62 });
@@ -2098,26 +2097,32 @@ impl PetWindowCtx {
                     windows::Win32::Graphics::Direct2D::D2D1_EXTEND_MODE_CLAMP,
                 ) {
                     let lg_props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                        startPoint: Vector2 { X: x, Y: rail_top },
+                        startPoint: Vector2 {
+                            X: rail_x,
+                            Y: rail_top,
+                        },
                         endPoint: Vector2 {
-                            X: x + w,
+                            X: rail_x + rail_w,
                             Y: rail_top,
                         },
                     };
                     if let Ok(lg) = self.rt.CreateLinearGradientBrush(&lg_props, None, &sc) {
-                        let fill_clip = D2D_RECT_F {
-                            left: x,
-                            top: rail_top,
-                            right: x + fill_w,
-                            bottom: y + h,
+                        let filled_w = rail_fill_w.max(rail_h).min(rail_w);
+                        let filled_rr = D2D1_ROUNDED_RECT {
+                            rect: D2D_RECT_F {
+                                left: rail_x,
+                                top: rail_top,
+                                right: rail_x + filled_w,
+                                bottom: rail_bottom,
+                            },
+                            radiusX: rail_r,
+                            radiusY: rail_r,
                         };
-                        self.rt
-                            .PushAxisAlignedClip(&fill_clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-                        self.rt.FillRoundedRectangle(&rr, &lg);
+                        self.rt.FillRoundedRectangle(&filled_rr, &lg);
 
                         // One-shot calm shimmer sweep on 25/50/75/100% milestone or level-up
                         if self.bar_sweep_t < 1.0 {
-                            let sweep_cx = x - 24.0 + (fill_w + 48.0) * self.bar_sweep_t;
+                            let sweep_cx = rail_x - 20.0 + (filled_w + 40.0) * self.bar_sweep_t;
                             let sw_stops = [
                                 D2D1_GRADIENT_STOP {
                                     position: 0.0,
@@ -2139,38 +2144,39 @@ impl PetWindowCtx {
                             ) {
                                 let sw_props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
                                     startPoint: Vector2 {
-                                        X: sweep_cx - 22.0,
+                                        X: sweep_cx - 18.0,
                                         Y: rail_top,
                                     },
                                     endPoint: Vector2 {
-                                        X: sweep_cx + 22.0,
+                                        X: sweep_cx + 18.0,
                                         Y: rail_top,
                                     },
                                 };
                                 if let Ok(sw_lg) =
                                     self.rt.CreateLinearGradientBrush(&sw_props, None, &sw_sc)
                                 {
-                                    self.rt.FillRectangle(
-                                        &D2D_RECT_F {
-                                            left: sweep_cx - 22.0,
-                                            top: rail_top,
-                                            right: sweep_cx + 22.0,
-                                            bottom: y + h,
-                                        },
-                                        &sw_lg,
+                                    let sw_clip = D2D_RECT_F {
+                                        left: rail_x,
+                                        top: rail_top,
+                                        right: rail_x + filled_w,
+                                        bottom: rail_bottom,
+                                    };
+                                    self.rt.PushAxisAlignedClip(
+                                        &sw_clip,
+                                        D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
                                     );
+                                    self.rt.FillRoundedRectangle(&filled_rr, &sw_lg);
+                                    self.rt.PopAxisAlignedClip();
                                 }
                             }
                         }
-
-                        self.rt.PopAxisAlignedClip();
                     }
                 }
             }
 
-            // Soft radial bloom glow at the leading progress head (never a harsh solid dot)
-            if fill_w > 3.5 && fill_w < w - 2.5 && bar_active {
-                let head_x = x + fill_w;
+            // Soft radial bloom glow at the leading progress head
+            if rail_fill_w > 3.5 && rail_fill_w < rail_w - 2.0 && bar_active {
+                let head_x = rail_x + rail_fill_w;
                 let head_y = rail_top + rail_h * 0.5;
                 let h_center = if is_light {
                     D2D1_COLOR_F {
@@ -2216,25 +2222,30 @@ impl PetWindowCtx {
                             Y: head_y,
                         },
                         gradientOriginOffset: Vector2 { X: 0.0, Y: 0.0 },
-                        radiusX: 7.5,
-                        radiusY: 3.8,
+                        radiusX: 6.5,
+                        radiusY: 3.4,
                     };
                     if let Ok(rg) = self.rt.CreateRadialGradientBrush(&rg_props, None, &h_sc) {
+                        self.rt.PushAxisAlignedClip(
+                            &rail_rr.rect,
+                            D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        );
                         self.rt.FillEllipse(
                             &D2D1_ELLIPSE {
                                 point: rg_props.center,
-                                radiusX: 7.5,
-                                radiusY: 3.8,
+                                radiusX: 6.5,
+                                radiusY: 3.4,
                             },
                             &rg,
                         );
+                        self.rt.PopAxisAlignedClip();
                     }
                 }
             }
 
-            // Subtle 25% / 50% / 75% micro-ticks (dim before reached, softly illuminated once passed)
+            // Subtle 25% / 50% / 75% micro-ticks inside the inset stadium trough
             for mark in [25u32, 50, 75] {
-                let tx = x + w * (mark as f32 / 100.0);
+                let tx = rail_x + rail_w * (mark as f32 / 100.0);
                 let passed = bar_pct >= mark;
                 let tick_c = match (is_light, passed) {
                     (true, true) => rgba(255, 250, 240, 0.72 * alpha),
@@ -2246,16 +2257,14 @@ impl PetWindowCtx {
                     self.rt.FillRectangle(
                         &D2D_RECT_F {
                             left: tx - 0.5,
-                            top: rail_top + 0.6,
+                            top: rail_top + 0.5,
                             right: tx + 0.5,
-                            bottom: y + h - 0.4,
+                            bottom: rail_bottom - 0.5,
                         },
                         &tk_br,
                     );
                 }
             }
-
-            self.rt.PopAxisAlignedClip();
         }
 
         // 3. Crisp outer pill border drawn on top of clipped fills
@@ -2263,8 +2272,9 @@ impl PetWindowCtx {
             self.rt.DrawRoundedRectangle(&rr, &br, 1.0, None);
         }
 
-        // 4. Status dot (vertically centered in the upper text band above the bottom trough)
-        let text_band_mid_y = y + (h - rail_h) * 0.5;
+        // 4. Status dot (vertically centered in the upper text band above the inset stadium trough)
+        let text_band_bottom = rail_top - 1.0;
+        let text_band_mid_y = y + (text_band_bottom - y) * 0.52;
         let dot_color = if self.state.locked {
             rgba(148, 163, 184, alpha)
         } else if !self.state.tracking {
@@ -2280,11 +2290,11 @@ impl PetWindowCtx {
             self.rt.FillEllipse(
                 &D2D1_ELLIPSE {
                     point: Vector2 {
-                        X: x + 11.0,
+                        X: x + 9.5,
                         Y: text_band_mid_y,
                     },
-                    radiusX: 3.2,
-                    radiusY: 3.2,
+                    radiusX: 2.9,
+                    radiusY: 2.9,
                 },
                 &br,
             );
@@ -2305,10 +2315,10 @@ impl PetWindowCtx {
         main_c.a *= alpha;
         if let Ok(br) = self.rt.CreateSolidColorBrush(&main_c, None) {
             let money_rect = D2D_RECT_F {
-                left: x + 19.0,
+                left: x + 16.5,
                 top: y + 0.5,
-                right: x + w * 0.58,
-                bottom: rail_top,
+                right: x + w * 0.62,
+                bottom: text_band_bottom,
             };
             let wide: Vec<u16> = left_txt.encode_utf16().collect();
             self.rt.DrawText(
@@ -2321,7 +2331,7 @@ impl PetWindowCtx {
             );
         }
 
-        // 6. Right half text: spacious single-focus telemetry (progress is read visually from the liquid capsule + bottom rail)
+        // 6. Right half text: spacious single-focus telemetry (progress is read visually from the liquid capsule + inset stadium rail)
         let heat_icon = match self.state.ai_heat_level.as_str() {
             "overheat" => "🔥",
             "sprint" => "⚡",
@@ -2338,7 +2348,7 @@ impl PetWindowCtx {
                 self.state.ai_today_text.clone()
             }
         } else if self.state.overtime {
-            format!("Lv.{} · {}%", self.state.level, bar_pct)
+            format!("Lv.{}·{}%", self.state.level, bar_pct)
         } else {
             format!("{bar_pct}%")
         };
@@ -2346,10 +2356,10 @@ impl PetWindowCtx {
         sub_c.a *= alpha;
         if let Ok(br) = self.rt.CreateSolidColorBrush(&sub_c, None) {
             let r_rect = D2D_RECT_F {
-                left: x + w * 0.48,
+                left: x + w * 0.50,
                 top: y + 0.5,
-                right: x + w - 9.0,
-                bottom: rail_top,
+                right: x + w - 7.5,
+                bottom: text_band_bottom,
             };
             let wide: Vec<u16> = right_txt.encode_utf16().collect();
             self.rt.DrawText(
