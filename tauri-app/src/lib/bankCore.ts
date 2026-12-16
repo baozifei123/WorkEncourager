@@ -1583,29 +1583,7 @@ export function bankMergeLedgers(
   };
 }
 
-/* ── 桌宠好运签、摸头语录与分时段问候 ── */
-
-export interface FortuneSlip {
-  rank: '上上签' | '上吉签' | '中吉签';
-  good: string;
-  avoid: string;
-  quote: string;
-}
-
-export const FORTUNE_SLIPS: FortuneSlip[] = [
-  { rank: '上上签', good: '底稿一次过审、函证秒回', avoid: '临下班改口径', quote: '今天思路清透，复杂勾稽一眼看穿！' },
-  { rank: '上上签', good: '准点收工、喝杯好咖啡', avoid: '过度内耗', quote: '节奏在你手里，稳稳推进就已经赢了大半。' },
-  { rank: '上上签', good: '顺手搞定最难的表', avoid: '忘记按 Ctrl+S', quote: '难啃的硬骨头今天会自动裂开一条缝！' },
-  { rank: '上吉签', good: '先清核心大事再回杂讯', avoid: '同时开十个表乱切', quote: '专注一件事，效率翻倍不是说说而已。' },
-  { rank: '上吉签', good: '和对方提前对齐需求', avoid: '闷头死磕半小时', quote: '多确认一句，少返工两小时。' },
-  { rank: '上吉签', good: '午休小眯十五分钟', avoid: '空腹硬撑开会', quote: '充好电再战，下午灵感更顺滑。' },
-  { rank: '上吉签', good: '把大任务拆成三小步', avoid: '完美主义卡开头', quote: '先完成 60 分初稿，剩下的自然顺水推舟。' },
-  { rank: '上吉签', good: '整理桌面与清晰命名文件', avoid: '到处存“最终版2”', quote: '清爽的工作区，会带来一整天的好心情。' },
-  { rank: '中吉签', good: '起身伸懒腰、补杯温水', avoid: '久坐忘记护眼', quote: '身体舒服了，状态和情绪才会一起在线。' },
-  { rank: '中吉签', good: '复核一遍合计与公式', avoid: '盲信手输数字', quote: '多看一眼小数点，稳稳避开所有小坑。' },
-  { rank: '中吉签', good: '奖励自己一顿热乎晚饭', avoid: '把焦虑带进被窝', quote: '今天已经做得够好了，记得温柔善待自己。' },
-  { rank: '上上签', good: '灵感突发、一气呵成', avoid: '怀疑自己的专业判断', quote: '你积累的经验正在悄悄复利，放手去干！' },
-];
+/* ── 桌宠摸头语录与分时段问候 ── */
 
 export const HEADPAT_QUOTES: string[] = [
   '呜哇~ 摸头充电完成，干劲 +100%！',
@@ -1621,14 +1599,6 @@ export const RAPID_POKE_QUOTES: string[] = [
   '五连拍触发！今天注定一路开挂！',
   '被你戳醒啦，立刻进入全神贯注模式！',
 ];
-
-export function bankDrawFortune(seed?: number): FortuneSlip {
-  const idx =
-    typeof seed === 'number' && Number.isFinite(seed)
-      ? Math.abs(Math.floor(seed)) % FORTUNE_SLIPS.length
-      : Math.floor(Math.random() * FORTUNE_SLIPS.length);
-  return FORTUNE_SLIPS[idx];
-}
 
 export function bankMorningGreeting(todayKey: string, paydayLabel?: string): string {
   const date = bankHistoryDate(todayKey);

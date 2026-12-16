@@ -56,40 +56,6 @@ pub const RAPID_POKE_QUOTES: &[&str] = &[
 ];
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FortuneSlip {
-    pub rank: String,
-    pub good: String,
-    pub avoid: String,
-    pub quote: String,
-}
-
-pub const FORTUNE_SLIPS: &[(&str, &str, &str, &str)] = &[
-    ("上上签", "底稿一次过审、函证秒回", "临下班改口径", "今天思路清透，复杂勾稽一眼看穿！"),
-    ("上上签", "准点收工、喝杯好咖啡", "过度内耗", "节奏在你手里，稳稳推进就已经赢了大半。"),
-    ("上上签", "顺手搞定最难的表", "忘记按 Ctrl+S", "难啃的硬骨头今天会自动裂开一条缝！"),
-    ("上吉签", "先清核心大事再回杂讯", "同时开十个表乱切", "专注一件事，效率翻倍不是说说而已。"),
-    ("上吉签", "和对方提前对齐需求", "闷头死磕半小时", "多确认一句，少返工两小时。"),
-    ("上吉签", "午休小眯十五分钟", "空腹硬撑开会", "充好电再战，下午灵感更顺滑。"),
-    ("上吉签", "把大任务拆成三小步", "完美主义卡开头", "先完成 60 分初稿，剩下的自然顺水推舟。"),
-    ("上吉签", "整理桌面与清晰命名文件", "到处存“最终版2”", "清爽的工作区，会带来一整天的好心情。"),
-    ("中吉签", "起身伸懒腰、补杯温水", "久坐忘记护眼", "身体舒服了，状态和情绪才会一起在线。"),
-    ("中吉签", "复核一遍合计与公式", "盲信手输数字", "多看一眼小数点，稳稳避开所有小坑。"),
-    ("中吉签", "奖励自己一顿热乎晚饭", "把焦虑带进被窝", "今天已经做得够好了，记得温柔善待自己。"),
-    ("上上签", "灵感突发、一气呵成", "怀疑自己的专业判断", "你积累的经验正在悄悄复利，放手去干！"),
-];
-
-pub fn bank_draw_fortune(seed: u64) -> FortuneSlip {
-    let idx = (seed as usize) % FORTUNE_SLIPS.len();
-    let (rank, good, avoid, quote) = FORTUNE_SLIPS[idx];
-    FortuneSlip {
-        rank: rank.to_string(),
-        good: good.to_string(),
-        avoid: avoid.to_string(),
-        quote: quote.to_string(),
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeAlpha {
     #[serde(default = "default_alpha_100")]

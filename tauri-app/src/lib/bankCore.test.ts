@@ -21,7 +21,6 @@ import {
   bankDayAmount,
   bankDayExp,
   bankDiligencePercentile,
-  bankDrawFortune,
   bankFormatAiAppLabel,
   bankFormatMoney,
   bankFormatTokens,
@@ -462,12 +461,7 @@ describe('bankCore', () => {
       expect(res.merged.days['2026-11-30'].activeSeconds).toBe(3600);
     });
 
-    it('draws deterministic fortune slips and formats morning greetings', () => {
-      const slip = bankDrawFortune(0);
-      expect(slip.rank).toBe('上上签');
-      expect(slip.good.length).toBeGreaterThan(0);
-      expect(slip.avoid.length).toBeGreaterThan(0);
-
+    it('formats morning greetings cleanly with weekday and payday cues', () => {
       expect(bankMorningGreeting('2026-12-04')).toContain('周五');
       expect(bankMorningGreeting('2026-12-03', '距发薪 7 天')).toContain('距发薪 7 天');
     });

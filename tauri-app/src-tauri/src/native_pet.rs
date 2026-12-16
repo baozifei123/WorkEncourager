@@ -1,15 +1,14 @@
 #![cfg(target_os = "windows")]
 
 use crate::engine::{
-    bank_draw_fortune, FortuneSlip, PetRenderState, ENCOURAGEMENT_QUOTES, HEADPAT_QUOTES,
-    RAPID_POKE_QUOTES,
+    PetRenderState, ENCOURAGEMENT_QUOTES, HEADPAT_QUOTES, RAPID_POKE_QUOTES,
 };
 use crate::pet_assets::builtin_sprite_webp;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 use windows::core::{w, PCWSTR};
 use windows_numerics::{Matrix3x2, Vector2};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
@@ -67,23 +66,15 @@ const PBT_APMRESUMEAUTOMATIC: usize = 0x0012;
 const WM_APP_STATE_UPDATED: u32 = WM_APP + 1;
 const WM_APP_RESET_POS: u32 = WM_APP + 2;
 const WM_APP_RELOAD_CUSTOM: u32 = WM_APP + 3;
-const WM_APP_INTERACT: u32 = WM_APP + 4;
 const WM_APP_SET_VISIBLE: u32 = WM_APP + 5;
 
 const TIMER_ANIM_ID: usize = 1;
 const TIMER_SINGLE_CLICK_ID: usize = 2;
 
-const INTERACT_FORTUNE: usize = 1;
-const INTERACT_FEED_FISH: usize = 2;
-const INTERACT_FEED_COFFEE: usize = 3;
-
 // Context menu command IDs
 const CMD_TOGGLE_MAIN: u32 = 1001;
 const CMD_CYCLE_MASK: u32 = 1002;
 const CMD_TOGGLE_TRACKING: u32 = 1003;
-const CMD_FORTUNE: u32 = 1010;
-const CMD_FEED_FISH: u32 = 1011;
-const CMD_FEED_COFFEE: u32 = 1012;
 const CMD_SPRINT_25: u32 = 1020;
 const CMD_SPRINT_45: u32 = 1021;
 const CMD_SPRINT_STOP: u32 = 1022;
@@ -213,21 +204,6 @@ impl NativePetHandle {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn trigger_interact(&self, kind: &str) {
-        let code = match kind {
-            "fortune" => INTERACT_FORTUNE,
-            "feed-fish" => INTERACT_FEED_FISH,
-            "feed-coffee" => INTERACT_FEED_COFFEE,
-            _ => return,
-        };
-        if let Some(hwnd) = self.hwnd() {
-            unsafe {
-                let _ = PostMessageW(Some(hwnd), WM_APP_INTERACT, WPARAM(code), LPARAM(0));
-            }
-        }
-    }
-
     pub fn get_rect(&self) -> Option<(i32, i32, i32, i32)> {
         let hwnd = self.hwnd()?;
         let mut rect = RECT::default();
@@ -268,11 +244,7 @@ enum OverlayLayout {
 enum HitAction {
     ReminderPrimary,
     ReminderSecondary,
-    FortuneRedraw,
-    FortuneClose,
     DismissBubble,
-    QuickFortune,
-    QuickFeed,
     PillLeft,
     PillRight,
     WhaleBody,
@@ -491,8 +463,6 @@ struct PetWindowCtx {
     hovered: bool,
     tracking_mouse_leave: bool,
     hover_t: f32,
-    mouse_log_x: f32,
-    mouse_log_y: f32,
 
     // Pose cross-fade, armor transform bloom & milestone progress shimmer sweep
     curr_sprite_key: String,
@@ -534,7 +504,6 @@ struct PetWindowCtx {
     local_bubble: Option<(String, Instant)>,
     dismissed_state_bubble: Option<String>,
     local_pose_override: Option<(String, Instant)>,
-    fortune_card: Option<FortuneSlip>,
     particles: Vec<Particle>,
     last_milestone_seq: u64,
     last_level_seq: u64,
@@ -756,8 +725,6 @@ impl PetWindowCtx {
             hovered: false,
             tracking_mouse_leave: false,
             hover_t: 0.0,
-            mouse_log_x: 0.0,
-            mouse_log_y: 0.0,
             curr_sprite_key: curr_key,
             prev_sprite_key: None,
             fade_t: 1.0,
@@ -787,7 +754,6 @@ impl PetWindowCtx {
             local_bubble: None,
             dismissed_state_bubble: None,
             local_pose_override: None,
-            fortune_card: None,
             particles: Vec::new(),
             last_milestone_seq,
             last_level_seq,
@@ -866,10 +832,7 @@ impl PetWindowCtx {
     }
 
     fn desired_overlay_layout(&self) -> OverlayLayout {
-        if self.state.pet_reminder.is_some()
-            || self.fortune_card.is_some()
-            || (self.hovered && !self.dragging)
-        {
+        if self.state.pet_reminder.is_some() || (self.hovered && !self.dragging) {
             return OverlayLayout::Card;
         }
         if let Some(txt) = self.active_bubble_text(Instant::now()) {
@@ -1706,34 +1669,7 @@ impl PetWindowCtx {
                 action: HitAction::WhaleBody,
             });
 
-            // 4. Hover Quick Action Buttons (🎲 Fortune & 🐟 Feed)
-            if self.hover_t > 0.05 && !self.dragging {
-                let btn_sz = 26.0_f32;
-                let bx = (whale_cx + whale_w * 0.42).min(log_w - btn_sz - 6.0);
-                let by1 = whale_top + whale_h * 0.24;
-                let by2 = by1 + btn_sz + 7.0;
-
-                self.draw_quick_circle_btn(
-                    bx,
-                    by1,
-                    btn_sz,
-                    "🎲",
-                    &palette,
-                    self.hover_t,
-                    HitAction::QuickFortune,
-                );
-                self.draw_quick_circle_btn(
-                    bx,
-                    by2,
-                    btn_sz,
-                    "🐟",
-                    &palette,
-                    self.hover_t,
-                    HitAction::QuickFeed,
-                );
-            }
-
-            // 5. Mini Info Pill (decoupled from overlay width so hovering never stretches the pill!)
+            // 4. Mini Info Pill (decoupled from overlay width so hovering never stretches the pill!)
             if mini_visible {
                 let pill_alpha = if self.state.mini_mode == "hover" {
                     self.hover_t
@@ -1745,13 +1681,11 @@ impl PetWindowCtx {
                 self.draw_mini_pill(pill_x, pill_y, pill_w, pill_h, &palette, pill_alpha);
             }
 
-            // 6. Top Overlay Stack (mutually exclusive: Reminder > Fortune > Hover Summary > Speech Bubble)
+            // 5. Top Overlay Stack (mutually exclusive: Reminder > Hover Summary > Speech Bubble)
             let overlay_bottom = whale_top - 4.0;
             let now = Instant::now();
             if let Some(rem) = self.state.pet_reminder.clone() {
                 self.draw_reminder_card(&rem, log_w, overlay_bottom, &palette);
-            } else if let Some(slip) = self.fortune_card.clone() {
-                self.draw_fortune_card(&slip, log_w, overlay_bottom, &palette);
             } else if self.hover_t > 0.08 && !self.dragging {
                 self.draw_hover_summary_card(log_w, overlay_bottom, &palette, self.hover_t);
             } else if let Some(bubble_txt) = self.active_bubble_text(now) {
@@ -1815,62 +1749,6 @@ impl PetWindowCtx {
                 ULW_ALPHA,
             );
         }
-    }
-
-    unsafe fn draw_quick_circle_btn(
-        &mut self,
-        x: f32,
-        y: f32,
-        sz: f32,
-        emoji: &str,
-        palette: &ThemePalette,
-        alpha: f32,
-        action: HitAction,
-    ) {
-        let rect = D2D_RECT_F {
-            left: x,
-            top: y,
-            right: x + sz,
-            bottom: y + sz,
-        };
-        let is_hot = self.point_in_rect(self.mouse_log_x, self.mouse_log_y, rect);
-        let mut bg = if is_hot {
-            palette.btn_primary_bg
-        } else {
-            palette.card_bg
-        };
-        bg.a *= alpha;
-        let mut border = palette.card_border;
-        border.a *= alpha;
-
-        let ell = D2D1_ELLIPSE {
-            point: Vector2 {
-                X: x + sz * 0.5,
-                Y: y + sz * 0.5,
-            },
-            radiusX: sz * 0.5,
-            radiusY: sz * 0.5,
-        };
-        if let Ok(br) = self.rt.CreateSolidColorBrush(&bg, None) {
-            self.rt.FillEllipse(&ell, &br);
-        }
-        if let Ok(br) = self.rt.CreateSolidColorBrush(&border, None) {
-            self.rt.DrawEllipse(&ell, &br, 1.0, None);
-        }
-        let mut txt_c = palette.text_main;
-        txt_c.a *= alpha;
-        if let Ok(br) = self.rt.CreateSolidColorBrush(&txt_c, None) {
-            let wide: Vec<u16> = emoji.encode_utf16().collect();
-            self.rt.DrawText(
-                &wide,
-                &self.fmt_emoji,
-                &rect,
-                &br,
-                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
-            );
-        }
-        self.hit_regions.push(HitRegion { rect, action });
     }
 
     unsafe fn draw_mini_pill(
@@ -2689,91 +2567,6 @@ impl PetWindowCtx {
         }
     }
 
-    unsafe fn draw_fortune_card(
-        &mut self,
-        slip: &FortuneSlip,
-        log_w: f32,
-        bottom_y: f32,
-        palette: &ThemePalette,
-    ) {
-        let cw = (log_w - 14.0).clamp(226.0, 272.0);
-        let ch = 114.0_f32;
-        let cx = (log_w - cw) * 0.5;
-        let cy = (bottom_y - ch - 4.0).max(6.0);
-        let rect = D2D_RECT_F {
-            left: cx,
-            top: cy,
-            right: cx + cw,
-            bottom: cy + ch,
-        };
-        let rr = D2D1_ROUNDED_RECT {
-            rect,
-            radiusX: 14.0,
-            radiusY: 14.0,
-        };
-        if let Ok(br) = self.rt.CreateSolidColorBrush(&palette.card_bg, None) {
-            self.rt.FillRoundedRectangle(&rr, &br);
-        }
-        if let Ok(br) = self.rt.CreateSolidColorBrush(&rgba(245, 158, 11, 0.72), None) {
-            self.rt.DrawRoundedRectangle(&rr, &br, 1.2, None);
-        }
-
-        let title = format!("🎲 今日好运签 · {}", slip.rank);
-        if let Ok(br) = self.rt.CreateSolidColorBrush(&rgba(251, 191, 36, 1.0), None) {
-            let r = D2D_RECT_F {
-                left: cx + 11.0,
-                top: cy + 8.0,
-                right: cx + cw - 11.0,
-                bottom: cy + 26.0,
-            };
-            let w: Vec<u16> = title.encode_utf16().collect();
-            self.rt.DrawText(
-                &w,
-                &self.fmt_title,
-                &r,
-                &br,
-                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
-            );
-        }
-        let body = format!("宜：{} · 忌：{}\n{}", slip.good, slip.avoid, slip.quote);
-        if let Ok(br) = self.rt.CreateSolidColorBrush(&palette.text_main, None) {
-            let r = D2D_RECT_F {
-                left: cx + 11.0,
-                top: cy + 28.0,
-                right: cx + cw - 11.0,
-                bottom: cy + 78.0,
-            };
-            let w: Vec<u16> = body.encode_utf16().collect();
-            self.rt.DrawText(
-                &w,
-                &self.fmt_body,
-                &r,
-                &br,
-                D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
-            );
-        }
-
-        let btn_y = cy + ch - 30.0;
-        let btn_h = 22.0;
-        let half = (cw - 28.0) * 0.5;
-        let r1 = D2D_RECT_F {
-            left: cx + 10.0,
-            top: btn_y,
-            right: cx + 10.0 + half,
-            bottom: btn_y + btn_h,
-        };
-        let r2 = D2D_RECT_F {
-            left: cx + 18.0 + half,
-            top: btn_y,
-            right: cx + cw - 10.0,
-            bottom: btn_y + btn_h,
-        };
-        self.draw_card_button(r1, "再抽一签", false, palette, HitAction::FortuneRedraw);
-        self.draw_card_button(r2, "收下好运", true, palette, HitAction::FortuneClose);
-    }
-
     unsafe fn draw_card_button(
         &mut self,
         rect: D2D_RECT_F,
@@ -2850,15 +2643,6 @@ impl PetWindowCtx {
                     (self.callback)(PetEvent::EngineAction(act.into()));
                 }
             }
-            HitAction::FortuneRedraw => {
-                self.trigger_interact(INTERACT_FORTUNE);
-            }
-            HitAction::FortuneClose => {
-                self.fortune_card = None;
-                self.sync_window_size_if_needed();
-                self.render_and_present();
-                self.update_timer_pacing();
-            }
             HitAction::DismissBubble => {
                 self.local_bubble = None;
                 if !self.state.bubble.is_empty() {
@@ -2867,12 +2651,6 @@ impl PetWindowCtx {
                 self.sync_window_size_if_needed();
                 self.render_and_present();
                 self.update_timer_pacing();
-            }
-            HitAction::QuickFortune => {
-                self.trigger_interact(INTERACT_FORTUNE);
-            }
-            HitAction::QuickFeed => {
-                self.trigger_interact(INTERACT_FEED_FISH);
             }
             HitAction::PillLeft => {
                 (self.callback)(PetEvent::EngineAction("cycle-mask".into()));
@@ -2940,54 +2718,6 @@ impl PetWindowCtx {
         self.update_timer_pacing();
     }
 
-    fn trigger_interact(&mut self, code: usize) {
-        let now = Instant::now();
-        let seed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0)
-            ^ (self.quote_idx as u64);
-        self.quote_idx += 1;
-        match code {
-            INTERACT_FORTUNE => {
-                self.fortune_card = Some(bank_draw_fortune(seed));
-                self.squash_vel += 4.5;
-                self.spawn_particles(&["🎲", "✨"]);
-            }
-            INTERACT_FEED_FISH => {
-                self.fortune_card = None;
-                self.local_bubble = Some((
-                    "啊呜~ 小鱼干真香！干劲瞬间回满！".into(),
-                    now + std::time::Duration::from_secs(4),
-                ));
-                self.local_pose_override = Some((
-                    "snack".into(),
-                    now + std::time::Duration::from_millis(4500),
-                ));
-                self.squash_vel += 6.0;
-                self.spawn_particles(&["🐟", "💕", "✨"]);
-            }
-            INTERACT_FEED_COFFEE => {
-                self.fortune_card = None;
-                self.local_bubble = Some((
-                    "咕噜咕噜~ 冰美式续命成功，陪你稳稳推进！".into(),
-                    now + std::time::Duration::from_secs(4),
-                ));
-                self.local_pose_override = Some((
-                    "coffee".into(),
-                    now + std::time::Duration::from_millis(4500),
-                ));
-                self.squash_vel += 5.5;
-                self.spawn_particles(&["☕", "✨"]);
-            }
-            _ => {}
-        }
-        self.check_sprite_transition();
-        self.sync_window_size_if_needed();
-        self.render_and_present();
-        self.update_timer_pacing();
-    }
-
     fn update_edge_dock_after_drag(&mut self) {
         if !self.state.pet_edge_hide {
             self.edge_side = None;
@@ -3014,7 +2744,6 @@ impl PetWindowCtx {
             || self.hovered
             || self.dragging
             || self.state.pet_reminder.is_some()
-            || self.fortune_card.is_some()
         {
             return;
         }
@@ -3112,14 +2841,6 @@ impl PetWindowCtx {
                 },
             );
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-
-            // Interact submenu
-            if let Ok(sub) = CreatePopupMenu() {
-                append_str(sub, MF_STRING, CMD_FORTUNE as usize, "抽今日好运签");
-                append_str(sub, MF_STRING, CMD_FEED_FISH as usize, "投喂小鱼干");
-                append_str(sub, MF_STRING, CMD_FEED_COFFEE as usize, "请小鲸喝冰美式");
-                append_str(menu, MF_POPUP, sub.0 as usize, "互动一下");
-            }
 
             // Sprint submenu
             if let Ok(sub) = CreatePopupMenu() {
@@ -3252,9 +2973,6 @@ impl PetWindowCtx {
                 CMD_TOGGLE_TRACKING => {
                     (self.callback)(PetEvent::EngineAction("toggle-tracking".into()))
                 }
-                CMD_FORTUNE => self.trigger_interact(INTERACT_FORTUNE),
-                CMD_FEED_FISH => self.trigger_interact(INTERACT_FEED_FISH),
-                CMD_FEED_COFFEE => self.trigger_interact(INTERACT_FEED_COFFEE),
                 CMD_SPRINT_25 => (self.callback)(PetEvent::EngineAction("start-sprint-25".into())),
                 CMD_SPRINT_45 => (self.callback)(PetEvent::EngineAction("start-sprint-45".into())),
                 CMD_SPRINT_STOP => (self.callback)(PetEvent::EngineAction("stop-sprint".into())),
@@ -3370,10 +3088,6 @@ unsafe extern "system" fn pet_wnd_proc(
             ctx.reload_custom_image();
             LRESULT(0)
         }
-        WM_APP_INTERACT => {
-            ctx.trigger_interact(wparam.0);
-            LRESULT(0)
-        }
         WM_TIMER => {
             if wparam.0 == TIMER_ANIM_ID {
                 ctx.step_animation();
@@ -3386,10 +3100,6 @@ unsafe extern "system" fn pet_wnd_proc(
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
-            let (px, py) = lparam_xy(lparam);
-            ctx.mouse_log_x = px as f32 / ctx.dpi_scale;
-            ctx.mouse_log_y = py as f32 / ctx.dpi_scale;
-
             if !ctx.tracking_mouse_leave {
                 let mut tme = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -3440,8 +3150,6 @@ unsafe extern "system" fn pet_wnd_proc(
             let (px, py) = lparam_xy(lparam);
             let lx = px as f32 / ctx.dpi_scale;
             let ly = py as f32 / ctx.dpi_scale;
-            ctx.mouse_log_x = lx;
-            ctx.mouse_log_y = ly;
 
             // Interactive buttons & pill zones fire immediately without dragging
             if let Some(act) = ctx.hit_test(lx, ly) {
